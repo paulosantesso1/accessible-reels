@@ -10,7 +10,7 @@ import threading
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 import wx
 import wx.html2 as html2
@@ -2332,7 +2332,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             # out of the results that this player can open.
             url = 'https://www.youtube.com/results?search_query=' + quote_plus(query) + '&sp=EgIYAQ%253D%253D'
         elif name == 'Kwai':
-            url = 'https://www.kwai.com/search?query=' + quote_plus(query)
+            # O Kwai busca em /discover/<termo>; /search?query= responde 404.
+            url = 'https://www.kwai.com/discover/' + quote(query, safe='')
         else:
             url = 'https://www.instagram.com/explore/search/keyword/?q=' + quote_plus(query)
         self.platform_data[name]['results'] = ()
