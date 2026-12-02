@@ -14,7 +14,7 @@ from ui import webview_native
 from ui.video_link import parse_video_link
 from app_logging import get_logger
 
-PLATFORM_URLS = {'TikTok': 'https://www.tiktok.com/', 'Instagram': 'https://www.instagram.com/reels/', 'YouTube': 'https://www.youtube.com/shorts/'}
+PLATFORM_URLS = {'TikTok': 'https://www.tiktok.com/', 'Instagram': 'https://www.instagram.com/reels/', 'YouTube': 'https://www.youtube.com/shorts/', 'Kwai': 'https://www.kwai.com/'}
 ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description', 'copy_link',
            'refresh_info', 'volume_up', 'volume_down', 'speed_up', 'speed_down', 'toggle_mute', 'comments',
            'close_comments', 'toggle_like', 'toggle_favorite', 'toggle_follow', 'not_interested',
@@ -47,6 +47,9 @@ def belongs_to_platform(url, platform):
         elif platform == 'YouTube':
             domain = 'youtube.com'
             allowed_hosts = [domain, 'www.' + domain, 'm.' + domain]
+        elif platform == 'Kwai':
+            domain = 'kwai.com'
+            allowed_hosts = [domain, 'www.' + domain, 'm.' + domain]
         else:
             domain = 'instagram.com'
             allowed_hosts = [domain, 'www.' + domain, 'm.' + domain]
@@ -77,6 +80,8 @@ def scripts_for(platform):
         domain = 'tiktok.com'
     elif platform == 'YouTube':
         domain = 'youtube.com'
+    elif platform == 'Kwai':
+        domain = 'kwai.com'
     else:
         domain = 'instagram.com'
     source = '\n'.join((root / name).read_text(encoding='utf-8') for name in

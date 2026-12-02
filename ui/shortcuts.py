@@ -26,6 +26,7 @@ SHORTCUT_DEFINITIONS = (
     ShortcutDefinition("select_tiktok", "Selecionar TikTok", "Ctrl+1"),
     ShortcutDefinition("select_instagram", "Selecionar Instagram", "Ctrl+2"),
     ShortcutDefinition("select_youtube", "Selecionar YouTube Shorts", "Ctrl+3"),
+    ShortcutDefinition("select_kwai", "Selecionar Kwai", "Ctrl+4"),
     ShortcutDefinition("open_selected_platform", "Abrir plataforma selecionada", "Ctrl+Enter"),
     ShortcutDefinition("open_link", "Abrir link", "Ctrl+O"),
     ShortcutDefinition("download_video", "Baixar vídeo", "Ctrl+B"),

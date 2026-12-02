@@ -48,7 +48,9 @@ Os resultados ficam em `%LOCALAPPDATA%\Accessible Reels\logs\accessible-reels.lo
 Antes de publicar, valide em Windows 10/11 sem WebView2 global, offline, além de login e navegação.
 
 O app inicia sem abrir nenhuma plataforma. Ele segue o modelo de player por atalhos:
-**Ctrl+1** abre TikTok e **Ctrl+2** abre Instagram. Use **F6** para alternar entre
+**Ctrl+1** abre TikTok, **Ctrl+2** abre Instagram, **Ctrl+3** abre YouTube Shorts e
+**Ctrl+4** abre Kwai (suporte inicial: play/pausa, autor, descrição, volume, avançar e
+voltar; curtir, seguir, comentar e pesquisar ainda não funcionam). Use **F6** para alternar entre
 a página e o painel do player; faça login quando necessário. **F1** abre a ajuda rápida.
 A área superior informa a plataforma ativa e quais já foram abertas nesta sessão,
 sem afirmar que o site aceitou o login — a página sempre pode pedir autenticação
@@ -391,7 +393,7 @@ não o define como navegador sozinho. Abra as Configurações do aplicativo, aba
 use **Definir como aplicativo padrão para links de vídeo...** e, em Aplicativos padrão,
 escolha Accessible Reels para HTTP e HTTPS.
 
-Depois disso, links de vídeo do TikTok, Reels e Shorts abrem na janela do aplicativo,
+Depois disso, links de vídeo do TikTok, Reels, Shorts e Kwai abrem na janela do aplicativo,
 reaproveitando a janela já aberta. Qualquer outro link é repassado ao navegador que era o
 padrão antes (o aplicativo o guarda em `%LOCALAPPDATA%\Accessible Reels\default_browser.json`
 a cada abertura, enquanto ele ainda é o padrão). Se esse navegador sumir, usa outro navegador

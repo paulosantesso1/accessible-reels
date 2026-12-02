@@ -33,6 +33,12 @@ def parse_video_link(value):
         if url.hostname in ('youtube.com', 'www.youtube.com', 'm.youtube.com'):
             from youtube.search import validate_youtube_url
             return 'YouTube', validate_youtube_url(value)
+        # Só páginas de vídeo (/@autor/video/<id>): o resto do Kwai, como a
+        # busca ou um perfil, continua abrindo no navegador.
+        if url.hostname in ('kwai.com', 'www.kwai.com', 'm.kwai.com') and re.fullmatch(
+                r'/@[\w.-]+/video/\d+/?', url.path):
+            from kwai.search import validate_kwai_url
+            return 'Kwai', validate_kwai_url(value)
     except (ValueError, VideoControlError):
         pass
-    raise VideoControlError('Cole um link de vídeo do TikTok, Reel do Instagram ou Short do YouTube.')
+    raise VideoControlError('Cole um link de vídeo do TikTok, Reel do Instagram, Short do YouTube ou vídeo do Kwai.')

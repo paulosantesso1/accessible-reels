@@ -28,6 +28,7 @@ from ui.nvda_announcer import speak_with_accessible_output, speak_with_nvda, rai
 from tiktok.search import search_url, normalize_search_results, validate_search_result_url, LIBRARY_LIMIT
 from instagram.search import normalize_reel_results, validate_reel_url
 from youtube.search import normalize_youtube_results, validate_youtube_url
+from kwai.search import normalize_kwai_results, validate_kwai_url
 from tiktok.video_controls import VideoControlError
 from updater import (UpdateError, announced_version, can_self_update, check_for_update, download_update,
                      launch_installer, mark_announced, normalize_version, remember_whats_new,
@@ -178,7 +179,7 @@ def session_summary(opened_platforms):
     opened = set(opened_platforms)
     return ' | '.join(
         f'{name}: ' + ('aberto' if name in opened else 'não aberto')
-        for name in ('TikTok', 'Instagram', 'YouTube')
+        for name in ('TikTok', 'Instagram', 'YouTube', 'Kwai')
     )
 
 
@@ -209,7 +210,7 @@ SW_SHOWNOACTIVATE = 4
 # result to the page and close itself.
 LOGIN_RETURN_GRACE_MS = 4000
 # Longest comment each network's web page accepts.
-COMMENT_LIMITS = {'TikTok': 150, 'Instagram': 2200, 'YouTube': 10000}
+COMMENT_LIMITS = {'TikTok': 150, 'Instagram': 2200, 'YouTube': 10000, 'Kwai': 500}
 REPLY_LABEL = 'Responder ao comentário selecionado'
 CANCEL_REPLY_LABEL = 'Cancelar resposta'
 NEW_COMMENT_NAME = 'Escrever comentário para o vídeo atual. Enter publica após confirmação'
@@ -308,7 +309,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self._build_menu_bar()
         self.panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
-        self.network = wx.RadioBox(self.panel, choices=['TikTok', 'Instagram', 'YouTube'])
+        self.network = wx.RadioBox(self.panel, choices=['TikTok', 'Instagram', 'YouTube', 'Kwai'])
         self.network.Hide()
         session_row = wx.BoxSizer(wx.VERTICAL)
         self.platform_field = wx.StaticText(self.panel, label='')
@@ -328,7 +329,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.activities.SetName('Painel atual: player, comentários, pesquisa ou chat da live')
         row.Add(self.activities, 0, wx.EXPAND | wx.ALL, 5)
         self.content = wx.BoxSizer(wx.VERTICAL)
-        self.hint = wx.StaticText(self.panel, label='Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube. A sessão salva será reutilizada quando disponível. F2 abre as Configurações.')
+        self.hint = wx.StaticText(self.panel, label='Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai. A sessão salva será reutilizada quando disponível. F2 abre as Configurações.')
         self.content.Add(self.hint, 0, wx.ALL, 8)
         row.Add(self.content, 1, wx.EXPAND | wx.ALL, 5)
         layout.Add(row, 1, wx.EXPAND)
@@ -349,7 +350,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.Bind(wx.EVT_CHAR_HOOK, self._plain_shortcuts)
         self.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE))
         self._refresh_session_controls()
-        self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube. F1 mostra os atalhos. F2 abre as Configurações.')
+        self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai. F1 mostra os atalhos. F2 abre as Configurações.')
         self.details_field.SetFocus()
         
         from updater import can_self_update
@@ -392,6 +393,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self._append_menu_item(platform, 'Abrir ou mostrar TikTok', lambda event: self._open_platform('TikTok'), key('select_tiktok'))
         self._append_menu_item(platform, 'Abrir ou mostrar Instagram', lambda event: self._open_platform('Instagram'), key('select_instagram'))
         self._append_menu_item(platform, 'Abrir ou mostrar YouTube', lambda event: self._open_platform('YouTube'), key('select_youtube'))
+        self._append_menu_item(platform, 'Abrir ou mostrar Kwai', lambda event: self._open_platform('Kwai'), key('select_kwai'))
         platform.AppendSeparator()
         self._append_menu_item(platform, 'Abrir link...', self.open_link, key('open_link'))
         self._append_menu_item(platform, 'Voltar aos resultados da pesquisa', self.return_to_results, key('return_results'))
@@ -610,7 +612,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         data = self.platform_data.get(name)
         if data is None:
             return
-        normalize = normalize_youtube_results if name == 'YouTube' else normalize_search_results
+        normalize = normalize_youtube_results if name == 'YouTube' else normalize_kwai_results if name == 'Kwai' else normalize_search_results
         results = normalize(raw, LIBRARY_LIMIT)
         label = LIBRARY_NAMES[kind]
         first = data.get('library') != kind
@@ -1199,7 +1201,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if action == 'show_help': self.show_keyboard_help(); return
         if action == 'toggle_page_controls': self.toggle_page_controls(); return
         if action.startswith('select_'):
-            self._open_platform({'select_tiktok': 'TikTok', 'select_instagram': 'Instagram', 'select_youtube': 'YouTube'}[action]); return
+            self._open_platform({'select_tiktok': 'TikTok', 'select_instagram': 'Instagram', 'select_youtube': 'YouTube', 'select_kwai': 'Kwai'}[action]); return
         if action == 'open_selected_platform': self.open_network(); return
         if action == 'open_link': self.open_link(); return
         if action == 'download_video': self.start_video_download(); return
@@ -1536,7 +1538,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self._restore_fields()
         self._refresh_session_controls()
         self.panel.Layout()
-        self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.' if not self.current()
+        self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
                     else f'{name} aberto. Use os controles ou F6 para entrar na página.')
 
     def open_network(self, event=None, *, url=None, after_load=None):
@@ -1657,7 +1659,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
 
     def home(self, event=None):
         if not self.current():
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
         else:
             if getattr(self, '_live_chat_open', False):
                 self._close_live_chat(notify=False)
@@ -1694,7 +1696,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if self.current():
             self.current().Reload()
         else:
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
 
     def new_window(self, event):
         url = event.GetURL()
@@ -1827,7 +1829,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             client.execute('read_live_chat', None, lambda result: self._on_live_chat_read(result))
             return
         if not self.current():
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
             return
         name = self._active_name
         client = self.clients[name]
@@ -2057,6 +2059,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
                 normalize = normalize_search_results
             elif name == 'YouTube':
                 normalize = normalize_youtube_results
+            elif name == 'Kwai':
+                normalize = normalize_kwai_results
             else:
                 normalize = normalize_reel_results
             normalized = normalize(result['results'])
@@ -2205,6 +2209,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
                 link = validate_search_result_url(value)
             elif name == 'YouTube':
                 link = validate_youtube_url(value)
+            elif name == 'Kwai':
+                link = validate_kwai_url(value)
             else:
                 link = validate_reel_url(value)
         except (ValueError, VideoControlError):
@@ -2312,7 +2318,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.status('O termo de pesquisa é muito longo. Use até 300 caracteres.')
             return
         if not self.current():
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
             return
         name = self._active_name
         if self.clients[name].pending:
@@ -2325,6 +2331,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             # YouTube's Shorts search filter keeps ordinary long-form videos
             # out of the results that this player can open.
             url = 'https://www.youtube.com/results?search_query=' + quote_plus(query) + '&sp=EgIYAQ%253D%253D'
+        elif name == 'Kwai':
+            url = 'https://www.kwai.com/search?query=' + quote_plus(query)
         else:
             url = 'https://www.instagram.com/explore/search/keyword/?q=' + quote_plus(query)
         self.platform_data[name]['results'] = ()

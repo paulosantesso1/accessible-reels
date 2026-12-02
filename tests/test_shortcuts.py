@@ -191,8 +191,10 @@ def test_global_tab_hook_keeps_comment_navigation_out_of_the_webview():
 
 
 def test_session_summary_describes_open_platforms_without_claiming_login():
-    assert session_summary(()) == 'TikTok: não aberto | Instagram: não aberto | YouTube: não aberto'
-    assert session_summary(('TikTok',)) == 'TikTok: aberto | Instagram: não aberto | YouTube: não aberto'
+    assert session_summary(()) == ('TikTok: não aberto | Instagram: não aberto | YouTube: não aberto'
+                                   ' | Kwai: não aberto')
+    assert session_summary(('TikTok', 'Kwai')) == ('TikTok: aberto | Instagram: não aberto | YouTube: não aberto'
+                                                   ' | Kwai: aberto')
 
 
 def test_f1_help_lists_focus_and_player_shortcuts():

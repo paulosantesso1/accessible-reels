@@ -19,6 +19,9 @@ from ui.webview_client import WebViewClient
     ('https://vt.tiktok.com/ABC123/?x=1', 'TikTok', 'https://vt.tiktok.com/ABC123/'),
     ('https://www.tiktok.com/t/ABC123/', 'TikTok', 'https://www.tiktok.com/t/ABC123/'),
     ('https://www.youtube.com/shorts/AbCdEfGhI_j', 'YouTube', 'https://www.youtube.com/shorts/AbCdEfGhI_j'),
+    ('https://www.kwai.com/@ana.k/video/5212345678901234567?page_source=x', 'Kwai',
+     'https://www.kwai.com/@ana.k/video/5212345678901234567'),
+    ('m.kwai.com/@ana/video/123/', 'Kwai', 'https://www.kwai.com/@ana/video/123'),
 ])
 def test_recognizes_video_links(value, platform, url):
     assert parse_video_link(value) == (platform, url)
@@ -31,7 +34,9 @@ def test_recognizes_video_links(value, platform, url):
     'https://vm.tiktok.com/', 'https://instagram.com\\@evil.test/reel/ABC/',
     'https://www.youtube.com/watch?v=AbCdEfGhI_j', 'https://youtu.be/AbCdEfGhI_j',
     'https://music.youtube.com/watch?v=AbCdEfGhI_j',
-    'https://www.tiktok.com/@ana/livestream', 'https://www.tiktok.com/@ana/live/extra'])
+    'https://www.tiktok.com/@ana/livestream', 'https://www.tiktok.com/@ana/live/extra',
+    'https://www.kwai.com/', 'https://www.kwai.com/search?query=gato', 'https://www.kwai.com/@ana',
+    'https://kwai.com.evil.test/@ana/video/123', 'https://www.kwai.com/@ana/video/abc'])
 def test_rejects_invalid_links(value):
     with pytest.raises(VideoControlError):
         parse_video_link(value)
@@ -79,7 +84,7 @@ def test_delayed_play_is_skipped_after_switching_network():
     frame.dispatch.assert_not_called()
 
 
-@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube', 'Kwai'])
 def test_first_loaded_video_refreshes_its_details_automatically(platform):
     current = Mock()
     frame = SimpleNamespace(_active_name=platform, _closing_app=False,
@@ -91,7 +96,7 @@ def test_first_loaded_video_refreshes_its_details_automatically(platform):
     assert 'carregado' in frame.status.call_args.args[0]
 
 
-@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube', 'Kwai'])
 def test_automatic_detail_refresh_does_not_announce_author_or_description(platform):
     frame = SimpleNamespace(platform_data={platform: {}}, _active_name=platform,
                             comment_input=Mock(), _restore_fields=Mock(), status=Mock())
@@ -100,7 +105,7 @@ def test_automatic_detail_refresh_does_not_announce_author_or_description(platfo
     frame.status.assert_not_called()
 
 
-@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube', 'Kwai'])
 @pytest.mark.parametrize('action', ['next_video', 'previous_video'])
 def test_video_navigation_does_not_announce_automatic_details(platform, action):
     frame = SimpleNamespace(platform_data={platform: {}}, _active_name=platform,
