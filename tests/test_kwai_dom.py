@@ -386,12 +386,12 @@ def test_comments_open_the_drawer_and_reach_the_app(browser):
         page.close()
 
 
-def test_comments_hidden_without_login_explain_how_to_see_them(browser):
+def test_comments_the_site_hides_point_to_the_app(browser):
     page = open_comments_page(browser, 506, [])
     try:
         result = command(page, 'comments')
-        assert result['ok'] is False
-        assert 'só aparecem para quem entrou na conta' in result['error']
+        assert result == {'ok': False, 'error': 'O site do Kwai não mostrou os comentários deste vídeo; '
+                                                'hoje eles só aparecem no aplicativo do Kwai no celular.'}
     finally:
         page.close()
 

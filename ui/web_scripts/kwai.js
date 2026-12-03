@@ -198,7 +198,7 @@
     }
 
     // Comentários: a gaveta da página de vídeo guarda a lista em commentsList
-    // ({commentId, userName, content}).  Sem login o Kwai devolve a lista vazia.
+    // ({commentId, userName, content}).
     function listedComments(slide) {
         const box = slide.querySelector('.content-comment');
         const list = box && vueProp(box, 'commentsList');
@@ -245,9 +245,11 @@
             }
             await sleep(300);
         }
+        // Conferido logado e deslogado: o site devolve a lista vazia e só
+        // oferece baixar o app, mesmo em vídeos com centenas de comentários.
         if (!comments.size && Number(itemOf(video).comment_count) > 0) {
-            throw new Error('O Kwai não mostrou os comentários deste vídeo. No site, eles só aparecem ' +
-                'para quem entrou na conta; use F6 para entrar no Kwai.');
+            throw new Error('O site do Kwai não mostrou os comentários deste vídeo; ' +
+                'hoje eles só aparecem no aplicativo do Kwai no celular.');
         }
         return {
             comments: [...comments.values()].map((comment) => ({
