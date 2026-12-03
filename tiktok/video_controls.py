@@ -198,8 +198,12 @@ ACTIVE_VIDEO_SNAPSHOT_SCRIPT = _active_script(
     };
     // Amplia a busca apenas enquanto o ancestral ainda pertence exclusivamente
     // ao vídeo ativo. Parar ao encontrar outro <video> impede que um item sem
-    // descrição herde texto de outro item do feed.
-    let scope = video.parentElement || container;
+    // descrição herde texto de outro item do feed. Começa sem escopo: se já o
+    // parentElement imediato for compartilhado com outro vídeo (TikTok pode
+    // pré-montar o próximo item como irmão durante a transição), cair direto
+    // no container semântico (article) evita herdar a descrição do vídeo
+    // anterior ainda presente no mesmo nó compartilhado.
+    let scope = null;
     let ancestor = video.parentElement;
     for (let depth = 0; ancestor && ancestor !== document.body && depth < 10; depth++) {
         const descendantVideos = [...ancestor.querySelectorAll('video')];
@@ -215,6 +219,7 @@ ACTIVE_VIDEO_SNAPSHOT_SCRIPT = _active_script(
         }
         ancestor = ancestor.parentElement;
     }
+    if (!scope) scope = container || video.parentElement;
     const profileLinks = scope ? [...scope.querySelectorAll('a[href]')].filter(link => {
         try { return /^\/@[^/]+\/?$/.test(new URL(link.href, location.href).pathname); }
         catch (_) { return false; }
@@ -260,9 +265,25 @@ ACTIVE_VIDEO_SNAPSHOT_SCRIPT = _active_script(
             '[aria-label*="description" i], [itemprop="description"]'
         )
     ] : [];
+    // Defesa extra: mesmo que "scope" tenha caído no ancestral compartilhado
+    // (nenhum nível acima do vídeo é exclusivo a ele), confirme por elemento
+    // que a descrição pertence ao próprio vídeo ativo subindo a partir dela
+    // até achar um ancestral com exatamente um <video>. Melhor retornar vazio
+    // do que herdar a descrição de outro item do feed.
+    const ownerVideo = element => {
+        let node = element.parentElement;
+        while (node && node !== document.body) {
+            const videos = [...node.querySelectorAll('video')];
+            if (videos.length === 1) return videos[0];
+            if (videos.length > 1) return null;
+            node = node.parentElement;
+        }
+        return null;
+    };
     let description = '';
     for (const element of descriptions) {
         if ((!visible(element) && element.tagName !== 'META') || element.closest('button, [role="button"], [role="menu"], [data-e2e*="comment" i]')) continue;
+        if (ownerVideo(element) !== video) continue;
         const candidate = clean(element.textContent) || clean(element.getAttribute('aria-label')) || clean(element.getAttribute('content'));
         if (candidate && candidate !== clean(author) && candidate !== clean(authorHandle)) {
             description = candidate;
