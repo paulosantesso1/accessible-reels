@@ -507,7 +507,22 @@ def test_youtube_search_uses_the_shorts_only_filter():
     assert url == 'https://www.youtube.com/results?search_query=curiosidade+hist%C3%B3rica&sp=EgIYAQ%253D%253D'
 
 
-@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+def test_kwai_search_opens_the_discover_page_for_the_query():
+    frame = mock_frame()
+    frame._active_name = 'Kwai'
+    frame.query_field.GetValue.return_value = 'pão de queijo/fácil'
+    frame.current.return_value = True
+    frame.clients = {'Kwai': Mock(pending=None)}
+    frame.platform_data = {'Kwai': {}}
+
+    MainFrame.search(frame)
+
+    url = frame.clients['Kwai'].navigate.call_args.args[0]
+    assert url == 'https://www.kwai.com/discover/p%C3%A3o%20de%20queijo%2Ff%C3%A1cil'
+    assert frame.platform_data['Kwai']['search_url'] == url
+
+
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube', 'Kwai'])
 def test_new_search_clears_a_stale_profile_opening_state(platform):
     frame = mock_frame()
     frame._active_name = platform

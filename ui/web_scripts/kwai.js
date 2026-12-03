@@ -1,9 +1,12 @@
 (() => {
-    // Primeira versão do suporte ao Kwai. Implementa o básico (play/pausa, autor,
-    // descrição, volume, avançar/voltar) com seletores genéricos; curtir, seguir,
-    // comentar e buscar ainda serão ajustados com teste no app real.
+    // Suporte ao Kwai: play/pausa, autor, descrição, volume, avançar/voltar,
+    // busca, perfil do autor e leitura de comentários.
     // As respostas seguem os campos que ui/app_frame.py lê em _result:
-    // paused, author, description, link, volume (fração 0-1), muted e position.
+    // paused, author, description, link, profile_url, volume (fração 0-1),
+    // muted, position, results e comments.
+    // O site do Kwai não curte, não segue e não publica comentários: esses
+    // botões só abrem a janela "entre na conta ou baixe o app", mesmo com
+    // login (conferido no código do site em dezembro de 2026).
     if (globalThis.__accessibleReelsInstalled) return;
     globalThis.__accessibleReelsInstalled = true;
     const transport = globalThis.__accessibleTransport;
@@ -71,12 +74,31 @@
         return clean(copy.textContent);
     }
 
+    const validHandle = (handle) => /^[\w.-]+$/.test(handle || '');
+
+    // O Kwai abre o vídeo pelo id; o @ só precisa existir.
+    function linkFor(handle, id) {
+        return `https://www.kwai.com/@${validHandle(handle) ? handle : 'kwai'}/video/${id}`;
+    }
+
     function videoLink(card) {
         if (!card || !/^\d+$/.test(card.id || '')) return location.href;
-        // O Kwai abre o vídeo pelo id; o @ só precisa existir.
-        const item = vueProp(card, 'item') || {};
-        const handle = /^[\w.-]+$/.test(item.kwai_id || '') ? item.kwai_id : 'kwai';
-        return `https://www.kwai.com/@${handle}/video/${card.id}`;
+        return linkFor((vueProp(card, 'item') || {}).kwai_id, card.id);
+    }
+
+    // Dados do vídeo guardados pelo Kwai (autor, legenda, contagens).
+    function itemOf(video) {
+        const card = feedCard(video);
+        if (card) return vueProp(card, 'item') || {};
+        const slide = slideOf(video);
+        return (slide && vueProp(slide.querySelector('.action'), 'item')) || {};
+    }
+
+    // Legendas do perfil chegam com entidades HTML ("Epis&oacute;dio").
+    function decodeEntities(text) {
+        const value = String(text || '');
+        if (!value.includes('&')) return value;
+        return new DOMParser().parseFromString(value, 'text/html').documentElement.textContent || '';
     }
 
     // Autor, descrição e link do vídeo em destaque, nos campos que o app lê
@@ -101,12 +123,149 @@
         }
         // Muitos autores publicam só "..." como legenda.
         if (/^[.…\s]*$/.test(description)) description = '';
-        return {
+        const result = {
             author: clean(author) || 'Autor não encontrado',
             description: clean(description) || 'Vídeo sem descrição.',
             link
         };
+        const handle = itemOf(video).kwai_id;
+        if (validHandle(handle)) result.profile_url = `https://www.kwai.com/@${handle}`;
+        return result;
     }
+
+    // Busca (/discover/<termo>) e perfil (/@autor) mostram os vídeos de jeitos
+    // diferentes: a busca usa os mesmos .video-card do feed; o perfil guarda a
+    // lista inteira em feedsData.  Os dois carregam mais ao rolar.
+    function resultFor(item, id) {
+        id = String(item.photo_id_str || id || '');
+        if (!/^\d+$/.test(id)) return null;
+        const description = clean(decodeEntities(item.caption));
+        return {
+            url: linkFor(item.kwai_id, id),
+            author: clean(decodeEntities(item.user_name)) || (validHandle(item.kwai_id) ? '@' + item.kwai_id : ''),
+            description: /^[.…\s]*$/.test(description) ? '' : description
+        };
+    }
+
+    function listedResults() {
+        const profile = document.querySelector('.video-boxs');
+        const feeds = profile && vueProp(profile, 'feedsData');
+        if (Array.isArray(feeds)) {
+            return feeds.map((item) => item && resultFor(item)).filter(Boolean);
+        }
+        return [...document.querySelectorAll('.video-card')].map((card) => {
+            const item = vueProp(card, 'item');
+            if (item) return resultFor(item, card.id);
+            // Sem os dados do componente, lê o que o cartão mostra.
+            return resultFor({
+                user_name: card.querySelector('.name')?.textContent,
+                caption: card.querySelector('.content-convert')?.textContent
+            }, card.id);
+        }).filter(Boolean);
+    }
+
+    function loadMoreResults() {
+        const scroller = document.getElementById('search-content') || document.querySelector('.foryou-content');
+        if (scroller) {
+            scroller.scrollTop = scroller.scrollHeight;
+            scroller.dispatchEvent(new Event('scroll'));
+        } else {
+            window.scrollTo(0, document.documentElement.scrollHeight);
+        }
+    }
+
+    async function collectResults(argument) {
+        // Cada rolagem traz uns 10 vídeos a mais; "carregar mais" rola mais vezes.
+        const wantedScrolls = argument && argument.mode === 'more' ? 4 : 2;
+        const deadline = Date.now() + 12000;
+        const collected = new Map();
+        let scrolls = 0, lastGrowth = 0;
+        while (Date.now() < deadline) {
+            const before = collected.size;
+            for (const result of listedResults()) {
+                if (!collected.has(result.url)) collected.set(result.url, result);
+            }
+            if (collected.size > before) lastGrowth = Date.now();
+            if (collected.size >= 50) break;
+            if (collected.size && scrolls >= wantedScrolls && Date.now() - lastGrowth >= 1500) break;
+            if (collected.size) {
+                loadMoreResults();
+                scrolls += 1;
+            }
+            await sleep(400);
+        }
+        return { results: [...collected.values()].slice(0, 50) };
+    }
+
+    // Comentários: a gaveta da página de vídeo guarda a lista em commentsList
+    // ({commentId, userName, content}).
+    function listedComments(slide) {
+        const box = slide.querySelector('.content-comment');
+        const list = box && vueProp(box, 'commentsList');
+        if (Array.isArray(list)) {
+            return list.map((comment, index) => ({
+                id: String(comment.commentId || `kwai-comment-${index + 1}`),
+                author: clean(decodeEntities(comment.userName)),
+                text: clean(decodeEntities(comment.content))
+            }));
+        }
+        return [...slide.querySelectorAll('.content-comment .comment-list')].map((row, index) => ({
+            id: `kwai-comment-${index + 1}`,
+            author: clean(row.querySelector('.comment-name .name-detail')?.textContent),
+            text: clean(row.querySelector('.comment-data')?.textContent)
+        }));
+    }
+
+    function commentScroller(slide) {
+        for (let node = slide.querySelector('.content-comment'); node && node !== slide; node = node.parentElement) {
+            if (node.scrollHeight > node.clientHeight + 20) return node;
+        }
+        return null;
+    }
+
+    async function readComments(video) {
+        const slide = slideOf(video);
+        if (!slide) throw new Error('Abra um vídeo do Kwai para ler os comentários.');
+        if (slide.querySelector('.video-draw.comment-nowidth')) {
+            slide.querySelectorAll('.video-action .common')[1]?.click();
+        }
+        const comments = new Map();
+        const deadline = Date.now() + 8000;
+        let lastGrowth = Date.now();
+        while (Date.now() < deadline && Date.now() - lastGrowth < 2500 && comments.size < 200) {
+            const before = comments.size;
+            for (const comment of listedComments(slide)) {
+                if (comment.text && !comments.has(comment.id)) comments.set(comment.id, comment);
+            }
+            if (comments.size > before) lastGrowth = Date.now();
+            const scroller = commentScroller(slide);
+            if (scroller) {
+                scroller.scrollTop = scroller.scrollHeight;
+                scroller.dispatchEvent(new Event('scroll'));
+            }
+            await sleep(300);
+        }
+        // Conferido logado e deslogado: o site devolve a lista vazia e só
+        // oferece baixar o app, mesmo em vídeos com centenas de comentários.
+        if (!comments.size && Number(itemOf(video).comment_count) > 0) {
+            throw new Error('O site do Kwai não mostrou os comentários deste vídeo; ' +
+                'hoje eles só aparecem no aplicativo do Kwai no celular.');
+        }
+        return {
+            comments: [...comments.values()].map((comment) => ({
+                id: comment.id,
+                text: comment.author ? `${comment.author}: ${comment.text}` : comment.text
+            }))
+        };
+    }
+
+    // Ações que o site do Kwai não faz (ver o comentário no início).
+    const APP_ONLY = {
+        toggle_like: 'curtir vídeos',
+        toggle_follow: 'seguir perfis',
+        post_comment: 'publicar comentários',
+        toggle_favorite: 'salvar vídeos'
+    };
 
     async function waitForNewVideo(previous, previousPath) {
         const deadline = Date.now() + 3000;
@@ -214,8 +373,17 @@
             return { position: video.currentTime };
         }
         if (action === 'copy_link') { return { link: video ? details(video).link : location.href }; }
+        if (action === 'collect_search_results') return collectResults(argument);
+        if (action === 'comments') {
+            if (!video) throw new Error('Vídeo não encontrado.');
+            return readComments(video);
+        }
+        if (action === 'close_comments') return {};
+        if (APP_ONLY[action]) {
+            throw new Error(`O site do Kwai não permite ${APP_ONLY[action]}; isso só funciona no aplicativo do Kwai no celular.`);
+        }
 
-        throw new Error('Esta ação ainda não está disponível no Kwai (primeira versão do suporte).');
+        throw new Error('Esta ação não está disponível no Kwai.');
     }
 
     transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {

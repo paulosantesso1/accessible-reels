@@ -56,10 +56,11 @@ def command(page, action, argument=None):
     return page.evaluate("([action, argument]) => window.command(action, argument)", [action, argument])
 
 
-def announce(platform_action, result):
+def announce(platform_action, result, active='Kwai'):
     """Feed a page answer to the app and return what it announced."""
-    frame = SimpleNamespace(platform_data={'Kwai': {}}, _active_name='Kwai', _restore_fields=Mock(),
-                            status=Mock(), dispatch=Mock(), _copy_link=Mock())
+    frame = SimpleNamespace(platform_data={'Kwai': {}}, _active_name=active, _restore_fields=Mock(),
+                            status=Mock(), dispatch=Mock(), _copy_link=Mock(),
+                            _cancel_library=Mock(), _platform_error=Mock(), publish_button=Mock())
     MainFrame._result(frame, 'Kwai', platform_action, None, result)
     return frame
 
@@ -211,7 +212,193 @@ def test_feed_moves_to_the_video_page_of_its_first_video(browser):
         page.close()
 
 
-def test_unsupported_action_fails_with_a_clear_message(page):
-    result = command(page, 'toggle_like')
-    assert result['ok'] is False
-    assert 'ainda não está disponível no Kwai' in result['error']
+@pytest.mark.parametrize('action, what', [
+    ('toggle_like', 'curtir vídeos'),
+    ('toggle_follow', 'seguir perfis'),
+    ('post_comment', 'publicar comentários'),
+    ('toggle_favorite', 'salvar vídeos'),
+])
+def test_actions_the_kwai_site_does_not_offer_point_to_the_app(page, action, what):
+    page.evaluate("window.clicks = 0; document.addEventListener('click', () => window.clicks++, true)")
+    result = command(page, action, {'text': 'oi'} if action == 'post_comment' else None)
+    assert result == {'ok': False, 'error': f'O site do Kwai não permite {what}; '
+                                            'isso só funciona no aplicativo do Kwai no celular.'}
+    # Clicar abriria a janela de login/baixar o app do Kwai.
+    assert page.evaluate('window.clicks') == 0
+    frame = announce(action, result)
+    frame._platform_error.assert_called_once_with('Kwai', result['error'])
+
+
+def test_other_unknown_actions_fail_with_a_clear_message(page):
+    result = command(page, 'not_interested')
+    assert result == {'ok': False, 'error': 'Esta ação não está disponível no Kwai.'}
+
+
+# Busca real do Kwai (/discover/<termo>): cartões .video-card cujo componente
+# guarda o vídeo em item; mais cartões aparecem ao rolar #search-content.
+SEARCH_PAGE = '''
+  <style>#search-content { height: 600px; overflow-y: scroll } .video-card { height: 500px }</style>
+  <div id="search-content" class="search-content"><div class="foryou-content"></div></div>
+  <script>
+    const box = document.querySelector('.foryou-content');
+    let added = 0;
+    window.addCards = count => {
+      for (let i = 0; i < count; i++) {
+        added += 1;
+        const card = document.createElement('div');
+        card.className = 'video-card';
+        card.id = String(5200000000000000000n + BigInt(added));
+        card.innerHTML = '<span class="name">DOM ' + added + '</span><span class="content-convert">dom</span>';
+        card.__vue__ = {$props: {item: {
+          photo_id_str: card.id, kwai_id: added === 2 ? 'bad handle!' : 'chef' + added,
+          user_name: added === 3 ? '' : 'Chef ' + added,
+          caption: added === 4 ? '...' : 'Receita &amp; dica ' + added
+        }}};
+        box.appendChild(card);
+      }
+    };
+    addCards(3);
+    const banner = document.createElement('div');
+    banner.className = 'video-card'; banner.id = 'ad-banner';
+    box.prepend(banner);
+    document.getElementById('search-content').addEventListener('scroll', () => {
+      if (added < 12) setTimeout(() => addCards(3), 50);
+    });
+  </script>
+'''
+
+
+def test_search_collects_kwai_cards_and_scrolls_for_more(browser):
+    page = open_kwai(browser, "/discover/receita", SEARCH_PAGE)
+    try:
+        page.add_script_tag(content=KWAI_SCRIPT)
+        result = command(page, 'collect_search_results')
+        assert result['ok'] is True
+        results = result['results']
+        assert len(results) >= 6
+        assert results[0] == {'url': 'https://www.kwai.com/@chef1/video/5200000000000000001',
+                              'author': 'Chef 1', 'description': 'Receita & dica 1'}
+        # Um @ inválido vira um @ neutro (o Kwai abre o vídeo pelo id).
+        assert results[1]['url'] == 'https://www.kwai.com/@kwai/video/5200000000000000002'
+        # Sem nome, usa o @; legenda só com "..." fica vazia para o app usar o padrão.
+        assert results[2]['author'] == '@chef3'
+        assert results[3]['description'] == ''
+        assert len({item['url'] for item in results}) == len(results)
+    finally:
+        page.close()
+
+
+def test_search_results_reach_the_app_list(browser):
+    page = open_kwai(browser, "/discover/receita", SEARCH_PAGE)
+    try:
+        page.add_script_tag(content=KWAI_SCRIPT)
+        # Outra rede em foco: só a lista guardada do Kwai importa aqui.
+        frame = announce('collect_search_results', command(page, 'collect_search_results'), active='TikTok')
+        listed = frame.platform_data['Kwai']['results']
+        assert listed[0].url == 'https://www.kwai.com/@chef1/video/5200000000000000001'
+        assert listed[3].description == 'Vídeo do Kwai'
+    finally:
+        page.close()
+
+
+def test_profile_lists_the_videos_kept_by_the_page(browser):
+    page = open_kwai(browser, "/@chef", '<div class="video-boxs"><div class="video-content">x</div></div>')
+    try:
+        page.evaluate("""() => {
+          document.querySelector('.video-boxs').__vue__ = {$props: {feedsData: [
+            {photo_id_str: '5204340953390385397', kwai_id: 'chef', user_name: 'Chef',
+             caption: 'Epis&oacute;dio 3: bolo'},
+            {photo_id_str: 'sem-id', kwai_id: 'chef', user_name: 'Chef', caption: 'x'},
+            {photo_id_str: '5201526200170932589', kwai_id: 'chef', user_name: 'Chef', caption: 'Frango'},
+          ]}};
+        }""")
+        page.add_script_tag(content=KWAI_SCRIPT)
+        result = command(page, 'collect_search_results', 'profile')
+        assert result['results'] == [
+            {'url': 'https://www.kwai.com/@chef/video/5204340953390385397', 'author': 'Chef',
+             'description': 'Episódio 3: bolo'},
+            {'url': 'https://www.kwai.com/@chef/video/5201526200170932589', 'author': 'Chef',
+             'description': 'Frango'},
+        ]
+    finally:
+        page.close()
+
+
+def test_video_page_reports_the_author_profile(browser):
+    page = open_kwai(browser, "/@ana/video/1", SWIPER_PAGE)
+    try:
+        page.evaluate("""() => {
+          const action = document.createElement('div');
+          action.className = 'action';
+          action.__vue__ = {$props: {item: {kwai_id: 'ana.k', comment_count: 0}}};
+          document.querySelector('.swiper-slide-active').appendChild(action);
+        }""")
+        page.add_script_tag(content=KWAI_SCRIPT)
+        frame = announce('refresh_info', command(page, 'refresh_info'))
+        assert frame.platform_data['Kwai']['profile_url'] == 'https://www.kwai.com/@ana.k'
+    finally:
+        page.close()
+
+
+# Gaveta de comentários da página de vídeo: fechada (comment-nowidth) até o
+# segundo botão da coluna de ações ser clicado; a lista fica em commentsList.
+COMMENTS_PAGE = '''
+  <style>video { display:block; width:400px; height:600px }</style>
+  <div class="swiper-slide swiper-slide-active">
+    <div class="action"><div class="video-action">
+      <div class="common like"></div><div class="common comment"></div></div></div>
+    <div class="author-info"><div class="name-detail">ana</div></div>
+    <video></video>
+    <div class="video-draw comment-nowidth"><div class="comment drawer"><div class="comment-bottom">
+      <div class="content-comment"></div></div></div></div>
+  </div>
+'''
+
+
+def open_comments_page(browser, count, comments):
+    page = open_kwai(browser, "/@ana/video/1", COMMENTS_PAGE)
+    page.evaluate("""([count, comments]) => {
+      document.querySelector('.action').__vue__ = {$props: {item: {kwai_id: 'ana', comment_count: count}}};
+      const box = document.querySelector('.content-comment');
+      box.__vue__ = {$props: {commentsList: []}};
+      document.querySelector('.comment').addEventListener('click', () => {
+        document.querySelector('.video-draw').className = 'video-draw comment-width';
+        setTimeout(() => { box.__vue__.$props.commentsList = comments; }, 200);
+      });
+    }""", [count, comments])
+    page.add_script_tag(content=KWAI_SCRIPT)
+    return page
+
+
+def test_comments_open_the_drawer_and_reach_the_app(browser):
+    page = open_comments_page(browser, 2, [
+        {'commentId': '11', 'userName': 'Bia', 'content': 'Que delícia &lt;3'},
+        {'commentId': '12', 'userName': '', 'content': ' Amei   a receita '},
+    ])
+    try:
+        result = command(page, 'comments')
+        assert result == {'ok': True, 'comments': [
+            {'id': '11', 'text': 'Bia: Que delícia <3'},
+            {'id': '12', 'text': 'Amei a receita'},
+        ]}
+        assert page.evaluate("document.querySelector('.video-draw').className") == 'video-draw comment-width'
+    finally:
+        page.close()
+
+
+def test_comments_the_site_hides_point_to_the_app(browser):
+    page = open_comments_page(browser, 506, [])
+    try:
+        result = command(page, 'comments')
+        assert result == {'ok': False, 'error': 'O site do Kwai não mostrou os comentários deste vídeo; '
+                                                'hoje eles só aparecem no aplicativo do Kwai no celular.'}
+    finally:
+        page.close()
+
+
+def test_video_without_comments_returns_an_empty_list(browser):
+    page = open_comments_page(browser, 0, [])
+    try:
+        assert command(page, 'comments') == {'ok': True, 'comments': []}
+    finally:
+        page.close()

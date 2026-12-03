@@ -49,8 +49,9 @@ Antes de publicar, valide em Windows 10/11 sem WebView2 global, offline, além d
 
 O app inicia sem abrir nenhuma plataforma. Ele segue o modelo de player por atalhos:
 **Ctrl+1** abre TikTok, **Ctrl+2** abre Instagram, **Ctrl+3** abre YouTube Shorts e
-**Ctrl+4** abre Kwai (suporte inicial: play/pausa, autor, descrição, volume, avançar e
-voltar; curtir, seguir, comentar e pesquisar ainda não funcionam). Use **F6** para alternar entre
+**Ctrl+4** abre Kwai (play/pausa, autor, descrição, volume, avançar e voltar, pesquisa,
+perfil do autor e leitura de comentários quando o site os mostra; curtir, seguir e publicar
+comentários não existem no site do Kwai, só no aplicativo do celular, mesmo com login). Use **F6** para alternar entre
 a página e o painel do player; faça login quando necessário. **F1** abre a ajuda rápida.
 A área superior informa a plataforma ativa e quais já foram abertas nesta sessão,
 sem afirmar que o site aceitou o login — a página sempre pode pedir autenticação
