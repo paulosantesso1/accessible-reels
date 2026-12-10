@@ -14,7 +14,9 @@ from ui import webview_native
 from ui.video_link import parse_video_link
 from app_logging import get_logger
 
-PLATFORM_URLS = {'TikTok': 'https://www.tiktok.com/', 'Instagram': 'https://www.instagram.com/reels/', 'YouTube': 'https://www.youtube.com/shorts/', 'Kwai': 'https://www.kwai.com/'}
+# TikTok sends a logged-out visitor of its home page to /explore, a grid where
+# no video control works; /foryou always opens the feed.
+PLATFORM_URLS = {'TikTok': 'https://www.tiktok.com/foryou', 'Instagram': 'https://www.instagram.com/reels/', 'YouTube': 'https://www.youtube.com/shorts/', 'Kwai': 'https://www.kwai.com/'}
 ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description', 'copy_link',
            'refresh_info', 'volume_up', 'volume_down', 'speed_up', 'speed_down', 'toggle_mute', 'comments',
            'close_comments', 'toggle_like', 'toggle_favorite', 'toggle_follow', 'not_interested',
