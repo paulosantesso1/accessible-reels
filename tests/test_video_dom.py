@@ -1807,6 +1807,48 @@ def test_tiktok_comments_report_a_login_dialog_opened_by_the_click(page):
     assert 'pediu login' in result['error']
 
 
+TIKTOK_LIKE_PAGE = '''
+  <style>
+    video { display:block; width:400px; height:200px; }
+    [role=button] { display:inline-block; min-width:40px; min-height:24px; }
+  </style>
+  <article><video id="active"></video>
+    <div role="button" data-e2e="like-icon" aria-label="Curtir vídeo" aria-pressed="false">Curtir</div>
+    <div role="button" data-e2e="favorite-icon" aria-label="Favoritar" aria-pressed="false">Favoritar</div>
+  </article>'''
+
+
+@pytest.mark.parametrize('action, purpose', [('toggle_like', 'curtir'), ('toggle_favorite', 'favoritar')])
+def test_tiktok_logged_out_like_reports_the_login_dialog_opened_by_the_click(page, action, purpose):
+    page.set_content(TIKTOK_LIKE_PAGE)
+    install_embedded_tiktok(page)
+    page.evaluate("""() => document.querySelectorAll('[role=button]').forEach(button => {
+      button.onclick = () => document.body.insertAdjacentHTML('beforeend',
+        '<div role="dialog" data-e2e="login-modal" style="position:fixed;inset:0;background:white">Entrar no TikTok</div>');
+    })""")
+    result = page.evaluate("action => command(action)", action)
+    assert result['ok'] is False
+    assert f'pediu login para {purpose}' in result['error'] and 'F6' in result['error']
+
+
+def test_tiktok_like_is_not_clicked_through_a_login_dialog(page):
+    page.set_content(TIKTOK_LIKE_PAGE)
+    install_embedded_tiktok(page)
+    cover_tiktok_page(page, 'data-e2e="login-modal" id="loginModalContentContainer"', 'Entrar no TikTok')
+    result = page.evaluate("command('toggle_like')")
+    assert result['ok'] is False
+    assert 'pediu login para curtir' in result['error']
+    assert page.evaluate('window.coverClicks || 0') == 0
+
+
+def test_tiktok_like_without_state_change_keeps_the_generic_error(page):
+    page.set_content(TIKTOK_LIKE_PAGE)
+    install_embedded_tiktok(page)
+    result = page.evaluate("command('toggle_like')")
+    assert result['ok'] is False
+    assert result['error'] == 'O TikTok não confirmou a alteração na conta.'
+
+
 def test_tiktok_dialog_outside_the_screen_does_not_hide_the_comments(page):
     page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
     install_embedded_tiktok(page)

@@ -1226,11 +1226,11 @@
     return null;
   }
 
-  async function toggleAction(selectors, undoPattern, inactivePattern, missingMessage) {
+  async function toggleAction(selectors, undoPattern, inactivePattern, missingMessage, purpose) {
     let button = findNearVideo(selectors);
     if (!button) throw new Error(missingMessage);
     const before = readState(button, undoPattern, inactivePattern);
-    await trustedClick(button);
+    await clickUncovered(button, purpose);
     const deadline = Date.now() + 3500;
     let after = before;
     while (Date.now() < deadline) {
@@ -1243,6 +1243,9 @@
     button = findNearVideo(selectors) || button;
     const stable = readState(button, undoPattern, inactivePattern);
     if (typeof stable !== "boolean" || (typeof before === "boolean" && stable === before)) {
+      // Logged out, TikTok answers the click with its login dialog.
+      const dialog = blockingDialog();
+      if (dialog) throw blockingDialogError(dialog, purpose);
       throw new Error("O TikTok não confirmou a alteração na conta.");
     }
     return stable;
@@ -1584,27 +1587,30 @@
         !element.querySelector(`${COMMENT_ITEM}, ${COMMENT_TEXT}`);
     }) || null;
   }
-  function blockingDialogError(dialog) {
+  function blockingDialogError(dialog, purpose = "mostrar os comentários") {
     if (dialog.matches("[data-e2e=login-modal], #loginModalContentContainer") ||
         dialog.querySelector("[data-e2e=login-modal], #loginModalContentContainer") ||
         /(entrar no|criar conta no|log in to|sign up for) tiktok/i.test(dialog.innerText)) {
-      return new Error("O TikTok pediu login para mostrar os comentários. Use F6 para entrar na sua conta.");
+      return new Error(`O TikTok pediu login para ${purpose}. Use F6 para entrar na sua conta.`);
     }
     const title = normalizedText(String(dialog.innerText || "").trim().split("\n")[0]).slice(0, 60);
     return new Error("Uma janela do TikTok está cobrindo a página" + (title ? `: “${title}”` : "") +
       ". Use F6 para fechá-la na página e tente de novo.");
   }
+  // A click on a covered button would land on the dialog, for example on one of its login options.
+  async function clickUncovered(button, purpose) {
+    button.scrollIntoView({block: "center", inline: "center"});
+    await sleep(80);
+    const dialog = onScreen(button) ? null : blockingDialog();
+    if (dialog) throw blockingDialogError(dialog, purpose);
+    await trustedClick(button);
+  }
   async function openComments(video) {
     const button = findNearVideo(COMMENT_SELECTORS);
     if (!button) throw new Error("Não foi possível localizar o botão de comentários.");
-    // A click on a covered button would land on the dialog, for example on one of its login options.
-    button.scrollIntoView({block: "center", inline: "center"});
-    await sleep(80);
-    let dialog = onScreen(button) ? null : blockingDialog();
-    if (dialog) throw blockingDialogError(dialog);
-    await trustedClick(button);
+    await clickUncovered(button);
     await sleep(1200);
-    dialog = commentRows().length ? null : blockingDialog();
+    const dialog = commentRows().length ? null : blockingDialog();
     if (dialog) throw blockingDialogError(dialog);
     commentsVideo = {video, source: video.currentSrc, link: snapshot().link};
     return commentRows();
@@ -2023,13 +2029,13 @@
     if (action === "not_interested") return markNotInterested();
     if (action === "toggle_like") {
       return {state: await toggleAction(LIKE_SELECTORS, /descurtir|unlike|remove like/i,
-        /curtir|like/i, "Não foi possível localizar o botão Curtir.")};
+        /curtir|like/i, "Não foi possível localizar o botão Curtir.", "curtir")};
     }
     if (action === "toggle_favorite") {
       return {state: await toggleAction(FAVORITE_SELECTORS,
         /remover dos favoritos|remove from favorites|unfavorite/i,
         /adicionar aos favoritos|favoritar|favorite/i,
-        "Não foi possível localizar o botão Favoritar.")};
+        "Não foi possível localizar o botão Favoritar.", "favoritar")};
     }
     if (action === "comments") {
       // Outside the try: when the panel did not open there is nothing to close,
