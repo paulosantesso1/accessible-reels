@@ -1251,6 +1251,15 @@
     return stable;
   }
 
+  // The feed's follow control. The current one ("cinema" layout) is a plain
+  // "Seguir"/"Seguindo" button beside the author, without aria-label.
+  const FEED_FOLLOW_SELECTORS = [
+    "button[data-e2e=feed-follow]", "button[data-e2e=video-author-follow]",
+    "button[data-e2e=cinema-video-info-follow]",
+    "[role=button][data-e2e=feed-follow]", "[role=button][data-e2e=video-author-follow]",
+    "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]",
+    "[role=button][aria-label*='seguindo' i]", "[role=button][aria-label*='following' i]"
+  ];
   const LIKE_SELECTORS = [
     "[data-e2e=like-button]", "[data-e2e=like-icon]", "[data-e2e=browse-like-icon]",
     "[role=button][aria-label*='curtir' i]", "[role=button][aria-label*='like' i]",
@@ -1826,12 +1835,7 @@
     if (["author", "description", "copy_link", "refresh_info", "download_link"].includes(action)) {
       const info = snapshot();
       if (action === "author") {
-        const FOLLOW_SELECTORS = [
-          "button[data-e2e=feed-follow]", "button[data-e2e=video-author-follow]",
-          "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]",
-          "[role=button][aria-label*='seguindo' i]", "[role=button][aria-label*='following' i]"
-        ];
-        const btn = findNearVideo(FOLLOW_SELECTORS);
+        const btn = findNearVideo(FEED_FOLLOW_SELECTORS);
         const state = followState(btn);
         info.follow_state = state;
         info.needs_profile_follow = state === null && Boolean(info.profile_url);
@@ -1993,17 +1997,12 @@
     }
 
     if (action === "toggle_follow") {
-      const FOLLOW_SELECTORS = [
-        "button[data-e2e=feed-follow]", "button[data-e2e=video-author-follow]",
-        "[role=button][data-e2e=feed-follow]", "[role=button][data-e2e=video-author-follow]",
-        "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]"
-      ];
       const video = activeVideo();
       if (!video) throw new Error("Não foi possível localizar o vídeo atual.");
       const info = snapshot();
       if (!info.profile_url) throw new Error("Não foi possível identificar o autor para conferir o seguimento.");
       if (activeVideo() !== video) throw new Error("O vídeo mudou. Repita a ação no vídeo atual.");
-      let button = findNearVideo(FOLLOW_SELECTORS);
+      let button = findNearVideo(FEED_FOLLOW_SELECTORS);
       if (!button) {
         for (const ancestor of ancestorsFor(video)) {
           button = [...ancestor.querySelectorAll("button, [role=button]")].find(element => {

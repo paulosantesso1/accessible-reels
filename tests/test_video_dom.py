@@ -289,6 +289,22 @@ def test_tiktok_follow_clicks_feed_button_when_it_exposes_a_state(page):
     assert page.evaluate("command('author')")['follow_state'] is True
 
 
+def test_tiktok_follow_uses_the_cinema_layout_text_button(page):
+    # The current feed puts a plain "Seguir"/"Seguindo" button beside the
+    # author, outside the video's own wrapper and without aria-label.
+    page.set_content('''<article><video id="active" style="width:600px;height:400px"></video></article>
+      <div data-e2e="cinema-creator-identity"><a href="https://www.tiktok.com/@ana">@ana</a>
+        <button data-e2e="cinema-video-info-follow" style="width:80px;height:40px"
+          onclick="this.textContent = this.textContent === 'Seguir' ? 'Seguindo' : 'Seguir'">Seguir</button></div>''')
+    install_embedded_tiktok(page)
+
+    assert page.evaluate("command('author')")['follow_state'] is False
+    result = page.evaluate("command('toggle_follow')")
+    assert result['follow_click_sent'] is True
+    assert result['expected_state'] is True
+    assert page.evaluate("command('author')")['follow_state'] is True
+
+
 def test_feed_follow_without_accessible_state_uses_profile_toggle(page):
     page.set_content('''<article><video id="active" style="width:600px;height:400px"></video>
       <a href="https://www.tiktok.com/@ana">@ana</a>
