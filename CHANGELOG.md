@@ -1,5 +1,21 @@
 # Histórico de versões
 
+## 1.3.2 — 2026-12-10
+
+- TikTok: o aplicativo abre o feed Para você. Sem login, a página inicial
+  ia para Explorar, uma grade sem o feed, e próximo vídeo, curtir e a
+  descrição falhavam.
+- TikTok: a descrição deixa de repetir o texto do vídeo anterior.
+- TikTok: curtir ou favoritar sem estar logado pede para entrar com F6,
+  em vez de avisar que o TikTok não confirmou a alteração.
+- TikTok: o botão Seguir ou Seguindo ao lado do autor volta a ser encontrado.
+- TikTok: favoritar no feed confirma pela resposta do TikTok. O botão
+  continua igual depois de salvo, e o aplicativo lia a ação como não confirmada.
+- Kwai: pesquisa, perfil do autor e leitura de comentários. Curtir, seguir,
+  salvar e publicar comentário não existem no site; o aplicativo avisa isso
+  sem clicar. Os comentários, mesmo com login, só aparecem no aplicativo
+  do celular.
+
 ## 1.3.1 — 2026-11-27
 
 - TikTok: corrigida a captura de links durante a navegação para garantir que
