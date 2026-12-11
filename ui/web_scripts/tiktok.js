@@ -1226,11 +1226,20 @@
     return null;
   }
 
-  async function toggleAction(selectors, undoPattern, inactivePattern, missingMessage) {
+  // TikTok's own answer to a social action sent after `since` (see media_capture.js):
+  // true/false for an accepted "action=1"/"action=0", null when there is none.
+  function committedState(commitPath, since) {
+    const commit = commitPath && [...(window.__accessibleCommits || [])].reverse()
+      .find(entry => entry.path === commitPath && entry.at >= since);
+    return commit?.ok && ["0", "1"].includes(commit.action) ? commit.action === "1" : null;
+  }
+
+  async function toggleAction(selectors, undoPattern, inactivePattern, missingMessage, purpose, commitPath) {
     let button = findNearVideo(selectors);
     if (!button) throw new Error(missingMessage);
     const before = readState(button, undoPattern, inactivePattern);
-    await trustedClick(button);
+    const clickedAt = Date.now();
+    await clickUncovered(button, purpose);
     const deadline = Date.now() + 3500;
     let after = before;
     while (Date.now() < deadline) {
@@ -1238,16 +1247,33 @@
       button = findNearVideo(selectors) || button;
       after = readState(button, undoPattern, inactivePattern);
       if (typeof after === "boolean" && (typeof before !== "boolean" || after !== before)) break;
+      if (committedState(commitPath, clickedAt) !== null) break;
     }
     await sleep(1200);
     button = findNearVideo(selectors) || button;
+    // The feed's favorite button looks the same in both states, so TikTok's
+    // answer to the click, when there is one, decides.
+    const committed = committedState(commitPath, clickedAt);
+    if (committed !== null) return committed;
     const stable = readState(button, undoPattern, inactivePattern);
     if (typeof stable !== "boolean" || (typeof before === "boolean" && stable === before)) {
+      // Logged out, TikTok answers the click with its login dialog.
+      const dialog = blockingDialog();
+      if (dialog) throw blockingDialogError(dialog, purpose);
       throw new Error("O TikTok não confirmou a alteração na conta.");
     }
     return stable;
   }
 
+  // The feed's follow control. The current one ("cinema" layout) is a plain
+  // "Seguir"/"Seguindo" button beside the author, without aria-label.
+  const FEED_FOLLOW_SELECTORS = [
+    "button[data-e2e=feed-follow]", "button[data-e2e=video-author-follow]",
+    "button[data-e2e=cinema-video-info-follow]",
+    "[role=button][data-e2e=feed-follow]", "[role=button][data-e2e=video-author-follow]",
+    "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]",
+    "[role=button][aria-label*='seguindo' i]", "[role=button][aria-label*='following' i]"
+  ];
   const LIKE_SELECTORS = [
     "[data-e2e=like-button]", "[data-e2e=like-icon]", "[data-e2e=browse-like-icon]",
     "[role=button][aria-label*='curtir' i]", "[role=button][aria-label*='like' i]",
@@ -1584,27 +1610,30 @@
         !element.querySelector(`${COMMENT_ITEM}, ${COMMENT_TEXT}`);
     }) || null;
   }
-  function blockingDialogError(dialog) {
+  function blockingDialogError(dialog, purpose = "mostrar os comentários") {
     if (dialog.matches("[data-e2e=login-modal], #loginModalContentContainer") ||
         dialog.querySelector("[data-e2e=login-modal], #loginModalContentContainer") ||
         /(entrar no|criar conta no|log in to|sign up for) tiktok/i.test(dialog.innerText)) {
-      return new Error("O TikTok pediu login para mostrar os comentários. Use F6 para entrar na sua conta.");
+      return new Error(`O TikTok pediu login para ${purpose}. Use F6 para entrar na sua conta.`);
     }
     const title = normalizedText(String(dialog.innerText || "").trim().split("\n")[0]).slice(0, 60);
     return new Error("Uma janela do TikTok está cobrindo a página" + (title ? `: “${title}”` : "") +
       ". Use F6 para fechá-la na página e tente de novo.");
   }
+  // A click on a covered button would land on the dialog, for example on one of its login options.
+  async function clickUncovered(button, purpose) {
+    button.scrollIntoView({block: "center", inline: "center"});
+    await sleep(80);
+    const dialog = onScreen(button) ? null : blockingDialog();
+    if (dialog) throw blockingDialogError(dialog, purpose);
+    await trustedClick(button);
+  }
   async function openComments(video) {
     const button = findNearVideo(COMMENT_SELECTORS);
     if (!button) throw new Error("Não foi possível localizar o botão de comentários.");
-    // A click on a covered button would land on the dialog, for example on one of its login options.
-    button.scrollIntoView({block: "center", inline: "center"});
-    await sleep(80);
-    let dialog = onScreen(button) ? null : blockingDialog();
-    if (dialog) throw blockingDialogError(dialog);
-    await trustedClick(button);
+    await clickUncovered(button);
     await sleep(1200);
-    dialog = commentRows().length ? null : blockingDialog();
+    const dialog = commentRows().length ? null : blockingDialog();
     if (dialog) throw blockingDialogError(dialog);
     commentsVideo = {video, source: video.currentSrc, link: snapshot().link};
     return commentRows();
@@ -1820,12 +1849,7 @@
     if (["author", "description", "copy_link", "refresh_info", "download_link"].includes(action)) {
       const info = snapshot();
       if (action === "author") {
-        const FOLLOW_SELECTORS = [
-          "button[data-e2e=feed-follow]", "button[data-e2e=video-author-follow]",
-          "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]",
-          "[role=button][aria-label*='seguindo' i]", "[role=button][aria-label*='following' i]"
-        ];
-        const btn = findNearVideo(FOLLOW_SELECTORS);
+        const btn = findNearVideo(FEED_FOLLOW_SELECTORS);
         const state = followState(btn);
         info.follow_state = state;
         info.needs_profile_follow = state === null && Boolean(info.profile_url);
@@ -1987,17 +2011,12 @@
     }
 
     if (action === "toggle_follow") {
-      const FOLLOW_SELECTORS = [
-        "button[data-e2e=feed-follow]", "button[data-e2e=video-author-follow]",
-        "[role=button][data-e2e=feed-follow]", "[role=button][data-e2e=video-author-follow]",
-        "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]"
-      ];
       const video = activeVideo();
       if (!video) throw new Error("Não foi possível localizar o vídeo atual.");
       const info = snapshot();
       if (!info.profile_url) throw new Error("Não foi possível identificar o autor para conferir o seguimento.");
       if (activeVideo() !== video) throw new Error("O vídeo mudou. Repita a ação no vídeo atual.");
-      let button = findNearVideo(FOLLOW_SELECTORS);
+      let button = findNearVideo(FEED_FOLLOW_SELECTORS);
       if (!button) {
         for (const ancestor of ancestorsFor(video)) {
           button = [...ancestor.querySelectorAll("button, [role=button]")].find(element => {
@@ -2023,13 +2042,13 @@
     if (action === "not_interested") return markNotInterested();
     if (action === "toggle_like") {
       return {state: await toggleAction(LIKE_SELECTORS, /descurtir|unlike|remove like/i,
-        /curtir|like/i, "Não foi possível localizar o botão Curtir.")};
+        /curtir|like/i, "Não foi possível localizar o botão Curtir.", "curtir")};
     }
     if (action === "toggle_favorite") {
       return {state: await toggleAction(FAVORITE_SELECTORS,
         /remover dos favoritos|remove from favorites|unfavorite/i,
         /adicionar aos favoritos|favoritar|favorite/i,
-        "Não foi possível localizar o botão Favoritar.")};
+        "Não foi possível localizar o botão Favoritar.", "favoritar", "/api/item/collect/")};
     }
     if (action === "comments") {
       // Outside the try: when the panel did not open there is nothing to close,

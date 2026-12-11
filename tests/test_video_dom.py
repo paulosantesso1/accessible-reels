@@ -289,6 +289,22 @@ def test_tiktok_follow_clicks_feed_button_when_it_exposes_a_state(page):
     assert page.evaluate("command('author')")['follow_state'] is True
 
 
+def test_tiktok_follow_uses_the_cinema_layout_text_button(page):
+    # The current feed puts a plain "Seguir"/"Seguindo" button beside the
+    # author, outside the video's own wrapper and without aria-label.
+    page.set_content('''<article><video id="active" style="width:600px;height:400px"></video></article>
+      <div data-e2e="cinema-creator-identity"><a href="https://www.tiktok.com/@ana">@ana</a>
+        <button data-e2e="cinema-video-info-follow" style="width:80px;height:40px"
+          onclick="this.textContent = this.textContent === 'Seguir' ? 'Seguindo' : 'Seguir'">Seguir</button></div>''')
+    install_embedded_tiktok(page)
+
+    assert page.evaluate("command('author')")['follow_state'] is False
+    result = page.evaluate("command('toggle_follow')")
+    assert result['follow_click_sent'] is True
+    assert result['expected_state'] is True
+    assert page.evaluate("command('author')")['follow_state'] is True
+
+
 def test_feed_follow_without_accessible_state_uses_profile_toggle(page):
     page.set_content('''<article><video id="active" style="width:600px;height:400px"></video>
       <a href="https://www.tiktok.com/@ana">@ana</a>
@@ -1805,6 +1821,84 @@ def test_tiktok_comments_report_a_login_dialog_opened_by_the_click(page):
     result = page.evaluate("command('comments')")
     assert result['ok'] is False
     assert 'pediu login' in result['error']
+
+
+TIKTOK_LIKE_PAGE = '''
+  <style>
+    video { display:block; width:400px; height:200px; }
+    [role=button] { display:inline-block; min-width:40px; min-height:24px; }
+  </style>
+  <article><video id="active"></video>
+    <div role="button" data-e2e="like-icon" aria-label="Curtir vídeo" aria-pressed="false">Curtir</div>
+    <div role="button" data-e2e="favorite-icon" aria-label="Favoritar" aria-pressed="false">Favoritar</div>
+  </article>'''
+
+
+@pytest.mark.parametrize('action, purpose', [('toggle_like', 'curtir'), ('toggle_favorite', 'favoritar')])
+def test_tiktok_logged_out_like_reports_the_login_dialog_opened_by_the_click(page, action, purpose):
+    page.set_content(TIKTOK_LIKE_PAGE)
+    install_embedded_tiktok(page)
+    page.evaluate("""() => document.querySelectorAll('[role=button]').forEach(button => {
+      button.onclick = () => document.body.insertAdjacentHTML('beforeend',
+        '<div role="dialog" data-e2e="login-modal" style="position:fixed;inset:0;background:white">Entrar no TikTok</div>');
+    })""")
+    result = page.evaluate("action => command(action)", action)
+    assert result['ok'] is False
+    assert f'pediu login para {purpose}' in result['error'] and 'F6' in result['error']
+
+
+def install_feed_favorite(page, status_code=0):
+    """The feed's favorite button: it looks the same before and after the click,
+    and only TikTok's answer to /api/item/collect/ tells what happened."""
+    page.set_content(TIKTOK_LIKE_PAGE)
+    favorite = '[data-e2e=favorite-icon]'
+    page.evaluate("""([favorite, statusCode]) => {
+      window.fetch = async () => new Response(JSON.stringify({status_code: statusCode, log_pb: {impr_id: 'x'}}),
+        {headers: {'content-type': 'application/json'}});
+      const button = document.querySelector(favorite);
+      button.removeAttribute('aria-pressed');
+      button.setAttribute('aria-label', 'Adicionar aos favoritos. 41 adicionado aos Favoritos');
+      window.saved = false;
+      button.onclick = () => {
+        window.saved = !window.saved;
+        fetch(`https://www.tiktok.com/api/item/collect/?action=${window.saved ? 1 : 0}&itemId=1`);
+      };
+    }""", [favorite, status_code])
+    page.evaluate(Path('ui/web_scripts/media_capture.js').read_text(encoding='utf-8'))
+    install_embedded_tiktok(page)
+
+
+def test_tiktok_feed_favorite_is_confirmed_by_the_server_answer(page):
+    install_feed_favorite(page)
+    assert page.evaluate("command('toggle_favorite')") == {'ok': True, 'state': True}
+    assert page.evaluate("command('toggle_favorite')") == {'ok': True, 'state': False}
+    # Only the endpoint, the action and the outcome are kept.
+    assert set(page.evaluate('window.__accessibleCommits[0]')) == {'path', 'action', 'ok', 'at'}
+
+
+def test_tiktok_feed_favorite_refused_by_the_server_is_not_reported_as_done(page):
+    install_feed_favorite(page, status_code=10201)
+    result = page.evaluate("command('toggle_favorite')")
+    assert result['ok'] is False
+    assert result['error'] == 'O TikTok não confirmou a alteração na conta.'
+
+
+def test_tiktok_like_is_not_clicked_through_a_login_dialog(page):
+    page.set_content(TIKTOK_LIKE_PAGE)
+    install_embedded_tiktok(page)
+    cover_tiktok_page(page, 'data-e2e="login-modal" id="loginModalContentContainer"', 'Entrar no TikTok')
+    result = page.evaluate("command('toggle_like')")
+    assert result['ok'] is False
+    assert 'pediu login para curtir' in result['error']
+    assert page.evaluate('window.coverClicks || 0') == 0
+
+
+def test_tiktok_like_without_state_change_keeps_the_generic_error(page):
+    page.set_content(TIKTOK_LIKE_PAGE)
+    install_embedded_tiktok(page)
+    result = page.evaluate("command('toggle_like')")
+    assert result['ok'] is False
+    assert result['error'] == 'O TikTok não confirmou a alteração na conta.'
 
 
 def test_tiktok_dialog_outside_the_screen_does_not_hide_the_comments(page):
