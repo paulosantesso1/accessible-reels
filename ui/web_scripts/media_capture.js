@@ -1,8 +1,18 @@
-// Retain only video metadata from TikTok feed responses, never account data.
+// Retain only video metadata from TikTok feed responses, never account data,
+// and whether TikTok accepted a social action (path, action and outcome only).
 (() => {
   if (window.__accessibleMediaItems) return;
   const items = new Map();
   window.__accessibleMediaItems = items;
+  const commits = [];
+  window.__accessibleCommits = commits;
+  const recordCommit = (value, body) => {
+    const url = new URL(value, location.href);
+    const action = url.searchParams.get('action');
+    if (action === null) return;
+    commits.push({path: url.pathname, action, ok: body?.status_code === 0, at: Date.now()});
+    while (commits.length > 20) commits.shift();
+  };
   const remember = root => {
     const queue = [root];
     let budget = 20000;
@@ -25,15 +35,20 @@
   const originalFetch = window.fetch;
   window.fetch = async function(...args) {
     const response = await originalFetch.apply(this, args);
-    if (relevant(response.url || args[0]?.url || args[0])) {
-      response.clone().json().then(remember).catch(() => {});
+    const url = response.url || args[0]?.url || args[0];
+    if (relevant(url)) {
+      response.clone().json().then(body => { remember(body); recordCommit(url, body); }).catch(() => {});
     }
     return response;
   };
   const open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(method, url, ...args) {
     if (relevant(url)) this.addEventListener('load', () => {
-      try { remember(this.responseType === 'json' ? this.response : JSON.parse(this.responseText)); } catch (_) {}
+      try {
+        const body = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
+        remember(body);
+        recordCommit(url, body);
+      } catch (_) {}
     }, {once: true});
     return open.call(this, method, url, ...args);
   };

@@ -1226,10 +1226,19 @@
     return null;
   }
 
-  async function toggleAction(selectors, undoPattern, inactivePattern, missingMessage, purpose) {
+  // TikTok's own answer to a social action sent after `since` (see media_capture.js):
+  // true/false for an accepted "action=1"/"action=0", null when there is none.
+  function committedState(commitPath, since) {
+    const commit = commitPath && [...(window.__accessibleCommits || [])].reverse()
+      .find(entry => entry.path === commitPath && entry.at >= since);
+    return commit?.ok && ["0", "1"].includes(commit.action) ? commit.action === "1" : null;
+  }
+
+  async function toggleAction(selectors, undoPattern, inactivePattern, missingMessage, purpose, commitPath) {
     let button = findNearVideo(selectors);
     if (!button) throw new Error(missingMessage);
     const before = readState(button, undoPattern, inactivePattern);
+    const clickedAt = Date.now();
     await clickUncovered(button, purpose);
     const deadline = Date.now() + 3500;
     let after = before;
@@ -1238,9 +1247,14 @@
       button = findNearVideo(selectors) || button;
       after = readState(button, undoPattern, inactivePattern);
       if (typeof after === "boolean" && (typeof before !== "boolean" || after !== before)) break;
+      if (committedState(commitPath, clickedAt) !== null) break;
     }
     await sleep(1200);
     button = findNearVideo(selectors) || button;
+    // The feed's favorite button looks the same in both states, so TikTok's
+    // answer to the click, when there is one, decides.
+    const committed = committedState(commitPath, clickedAt);
+    if (committed !== null) return committed;
     const stable = readState(button, undoPattern, inactivePattern);
     if (typeof stable !== "boolean" || (typeof before === "boolean" && stable === before)) {
       // Logged out, TikTok answers the click with its login dialog.
@@ -2034,7 +2048,7 @@
       return {state: await toggleAction(FAVORITE_SELECTORS,
         /remover dos favoritos|remove from favorites|unfavorite/i,
         /adicionar aos favoritos|favoritar|favorite/i,
-        "Não foi possível localizar o botão Favoritar.", "favoritar")};
+        "Não foi possível localizar o botão Favoritar.", "favoritar", "/api/item/collect/")};
     }
     if (action === "comments") {
       // Outside the try: when the panel did not open there is nothing to close,

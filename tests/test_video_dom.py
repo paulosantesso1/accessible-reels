@@ -1847,6 +1847,42 @@ def test_tiktok_logged_out_like_reports_the_login_dialog_opened_by_the_click(pag
     assert f'pediu login para {purpose}' in result['error'] and 'F6' in result['error']
 
 
+def install_feed_favorite(page, status_code=0):
+    """The feed's favorite button: it looks the same before and after the click,
+    and only TikTok's answer to /api/item/collect/ tells what happened."""
+    page.set_content(TIKTOK_LIKE_PAGE)
+    favorite = '[data-e2e=favorite-icon]'
+    page.evaluate("""([favorite, statusCode]) => {
+      window.fetch = async () => new Response(JSON.stringify({status_code: statusCode, log_pb: {impr_id: 'x'}}),
+        {headers: {'content-type': 'application/json'}});
+      const button = document.querySelector(favorite);
+      button.removeAttribute('aria-pressed');
+      button.setAttribute('aria-label', 'Adicionar aos favoritos. 41 adicionado aos Favoritos');
+      window.saved = false;
+      button.onclick = () => {
+        window.saved = !window.saved;
+        fetch(`https://www.tiktok.com/api/item/collect/?action=${window.saved ? 1 : 0}&itemId=1`);
+      };
+    }""", [favorite, status_code])
+    page.evaluate(Path('ui/web_scripts/media_capture.js').read_text(encoding='utf-8'))
+    install_embedded_tiktok(page)
+
+
+def test_tiktok_feed_favorite_is_confirmed_by_the_server_answer(page):
+    install_feed_favorite(page)
+    assert page.evaluate("command('toggle_favorite')") == {'ok': True, 'state': True}
+    assert page.evaluate("command('toggle_favorite')") == {'ok': True, 'state': False}
+    # Only the endpoint, the action and the outcome are kept.
+    assert set(page.evaluate('window.__accessibleCommits[0]')) == {'path', 'action', 'ok', 'at'}
+
+
+def test_tiktok_feed_favorite_refused_by_the_server_is_not_reported_as_done(page):
+    install_feed_favorite(page, status_code=10201)
+    result = page.evaluate("command('toggle_favorite')")
+    assert result['ok'] is False
+    assert result['error'] == 'O TikTok não confirmou a alteração na conta.'
+
+
 def test_tiktok_like_is_not_clicked_through_a_login_dialog(page):
     page.set_content(TIKTOK_LIKE_PAGE)
     install_embedded_tiktok(page)
