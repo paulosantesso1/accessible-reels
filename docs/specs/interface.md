@@ -213,6 +213,16 @@ voltar, e Tab e Esc não saem da página vazia. Ao ocultar, o aplicativo anuncia
 o foco no controle de onde saiu. A página da rede continua na tela. Uma ação que
 abre outra tela (comentários, pesquisa) mostra essa tela normalmente.
 
+### Início e fim da interface
+
+Pedido depois dos três blocos, e a única exceção à Regra geral: Ctrl+Home deixou
+de ser "Ir para o início" (voltar ao feed) e passou a levar o foco ao primeiro
+controle da tela; Ctrl+End, novo, leva ao último, como num navegador. Voltar ao
+feed continua no menu Plataforma e no atalho da própria rede pressionado de novo
+(Ctrl+1 a Ctrl+4). Dentro de um campo de texto, as duas teclas vão ao início e
+ao fim do texto. No menu inicial, que tem um controle só, vão ao primeiro e ao
+último item. Com o foco na página da rede, não fazem nada.
+
 ### Compartilhar
 
 Copia o link do vídeo e anuncia "Link copiado.", exatamente como Alt+C.
