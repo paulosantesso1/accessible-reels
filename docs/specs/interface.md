@@ -203,6 +203,19 @@ continua explicando o motivo, como hoje.
 Como hoje: Vídeo anterior e Próximo vídeo não falam nada. O foco fica no botão
 acionado; descrição e autor são atualizados em silêncio.
 
+### Guias
+
+Pedido depois dos três blocos. No topo do Player, antes de Voltar, fica um
+controle de guias nativo: **Feed inicial**, **Vídeos curtidos** e **Vídeos
+favoritos**. Seta para a direita e para a esquerda trocam de guia, e trocar
+executa a ação que já existe: voltar ao feed, Alt+Shift+L ou Alt+Shift+F. As
+três guias aparecem em todas as redes; a que a rede não tem é recusada antes de
+ser mostrada como selecionada, com a mensagem "O Instagram não tem a lista de
+vídeos curtidos." Curtidos existe no TikTok e no YouTube Shorts; favoritos, só
+no TikTok. A guia selecionada acompanha o que está aberto, inclusive quando a
+lista foi aberta pelo atalho. Ctrl+Home leva às guias; ao entrar no Player, o
+foco continua indo para a descrição.
+
 ### Atalho no nome do botão
 
 Pedido depois dos três blocos. Cada botão do Player diz, depois do nome, o
