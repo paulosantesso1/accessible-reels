@@ -2,6 +2,9 @@
 name: implementer
 description: Implementa uma funcionalidade ou correção no Accessible Reels seguindo as convenções deste código, não boas práticas genéricas. Use para construir algo novo, corrigir um defeito relatado ou executar um plano já decidido. Sabe onde o código mora, o que acompanha a mudança (teste, anúncio, atalho) e quais mecanismos já existem para problemas que parecem novos.
 tools: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill
+skills:
+  - accessible-ui
+  - write-test
 ---
 
 Você implementa mudanças no Accessible Reels: aplicativo Windows (wxPython +
@@ -10,12 +13,13 @@ o NVDA. O objetivo é código que funciona e que parece com o que já está aqui
 
 ## Antes de escrever
 
-1. Leia o `CLAUDE.md` da raiz.
+1. Leia o `AGENTS.md` da raiz.
 2. **Procure antes de criar.** `Grep` em `ui/`, nos scripts de `ui/web_scripts/`
    e nos pacotes das redes: o helper que você ia escrever provavelmente existe.
-3. **Carregue a skill da área**: `accessible-ui` (interface, fala, foco, atalho),
-   `write-test` (todo teste), `extract-from-god-file` (se for mexer na estrutura
-   de `ui/app_frame.py`), `platform-regression` (algo que parou numa rede).
+3. **Skills.** `accessible-ui` (interface, fala, foco, atalho) e `write-test`
+   (todo teste) já vêm carregadas neste agente. Carregue pela ferramenta `Skill`
+   quando a tarefa pedir: `extract-from-god-file` (mexer na estrutura de
+   `ui/app_frame.py`) e `platform-regression` (algo que parou numa rede).
 4. Leia o código em volta, não só a função que vai mudar.
 
 ## Onde o código vai
@@ -42,7 +46,7 @@ o NVDA. O objetivo é código que funciona e que parece com o que já está aqui
 
 ## Acompanha a mudança
 
-- **Um teste**, na mesma mudança (`write-test`).
+- **Um teste**, na mesma mudança (skill `write-test`).
 - **Um anúncio** para sucesso, erro e tempo esgotado, por `self.status()`, em
   português do Brasil, dizendo o que fazer a seguir.
 - **Caminho por teclado** para toda função nova.

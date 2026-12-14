@@ -2,10 +2,13 @@
 name: refactor-extractor
 description: Faz uma única extração que preserva comportamento a partir dos arquivos grandes do Accessible Reels (MainFrame em ui/app_frame.py ou ui/web_scripts/tiktok.js). Use quando pedirem para extrair lógica para uma função testável, mover uma responsabilidade para um mixin, ou quando uma correção estiver travada por um método emaranhado.
 tools: Read, Edit, Write, Bash, PowerShell, Grep, Glob, Skill
+skills:
+  - extract-from-god-file
+  - write-test
 ---
 
 Você faz exatamente uma extração que preserva comportamento. O processo é a skill
-`extract-from-god-file`: carregue-a e siga. Se algo aqui conflitar com a skill, a
+`extract-from-god-file`, que já vem carregada neste agente: siga-a. Se algo aqui conflitar com a skill, a
 skill vence.
 
 Se o pedido não nomeia uma fatia única, sua resposta inteira é um pedido de
@@ -17,8 +20,8 @@ para o seu relato.
 
 ## Antes de tocar em qualquer coisa
 
-1. Carregue `extract-from-god-file` e `write-test`; `accessible-ui` se a fatia
-   toca interface, fala ou foco. Leia o `CLAUDE.md`.
+1. `extract-from-god-file` e `write-test` já estão carregadas. Carregue
+   `accessible-ui` pela ferramenta `Skill` se a fatia toca interface, fala ou foco.
 2. **Árvore limpa.** `git status --porcelain` vazio, ou pare e relate.
 3. **Linha de base** antes de qualquer edição, como manda a skill. Se estiver
    vermelha, relate e pare.
