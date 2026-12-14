@@ -231,7 +231,23 @@ Copia o link do vídeo e anuncia "Link copiado.", exatamente como Alt+C.
   4. Mais curtidos
 - Trocar a opção reorganiza a lista, mantém o comentário selecionado quando ele
   continua na lista e anuncia, por exemplo, "Comentários ordenados por mais
-  recentes."
+  recentes." O foco fica na caixa.
+- Se nenhum comentário carregado traz o dado da ordem escolhida, a lista não
+  muda e o aplicativo diz isso ("Não foi possível ordenar por mais recentes:
+  esta rede não mostrou a data dos comentários."), em vez de anunciar uma
+  ordenação que não aconteceu.
+- Com uma ordem escolhida antes, o anúncio de "N comentários carregados."
+  ganha a frase da ordem em uso (ou a de que não foi possível ordenar).
+- Uma resposta em andamento acompanha o comentário: o número dito no campo e
+  na confirmação é o da posição atual.
+- As respostas ficam logo abaixo do comentário que respondem; a ordenação
+  compara os comentários principais.
+- A caixa é a primeira parada do Tab na tela. A ordem escolhida vale até o
+  aplicativo fechar; ao abrir de novo, volta a "Ordem da rede".
+- O campo de detalhes do comentário mostra "Publicado: ..." e "Curtidas: ..."
+  quando a rede informou o dado.
+- Os scripts devolvem a data e as curtidas como a página mostra; a leitura em
+  número, só para comparar, fica em `ui/comment_sorting.py`.
 - Ao abrir os comentários, o foco continua indo para a lista, como hoje.
 - Ler, responder e publicar comentários continuam como estão.
 
@@ -241,6 +257,10 @@ Copia o link do vídeo e anuncia "Link copiado.", exatamente como Alt+C.
   mesmo período pode não ser exata.
 - A ordenação vale para os comentários já carregados, não para todos os do vídeo.
 - Comentário sem data ou sem curtidas vai para o fim na ordenação correspondente.
+- No Kwai, os nomes dos campos de data e curtidas não foram conferidos no site,
+  que hoje não mostra os comentários na web.
+- No TikTok, o seletor das curtidas do comentário não foi conferido numa página
+  real; o da data já era usado nos testes do projeto.
 
 ### Critérios de aceite
 
