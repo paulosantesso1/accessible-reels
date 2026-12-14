@@ -203,6 +203,14 @@ continua explicando o motivo, como hoje.
 Como hoje: Vídeo anterior e Próximo vídeo não falam nada. O foco fica no botão
 acionado; descrição e autor são atualizados em silêncio.
 
+### Atalho no nome do botão
+
+Pedido depois dos três blocos. Cada botão do Player diz, depois do nome, o
+atalho que faz a mesma coisa: "Pausar Alt+P", "Próximo vídeo Alt+Seta para
+baixo". É o atalho em uso, não o padrão, e muda junto com as Configurações.
+Voltar não tem atalho. Os links de descrição e autor e os controles de Volume e
+Progresso ficam como estão.
+
 ### Ocultar interface
 
 Pedido depois dos três blocos. O botão troca o painel por uma página vazia, sem
