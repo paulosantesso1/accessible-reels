@@ -101,21 +101,45 @@ mantenedor. É a única fala de status aceita na abertura.
 | # | Controle | Tipo | Ação existente |
 |---|---|---|---|
 | 1 | Voltar | botão | nova: mostra o menu inicial |
-| 2 | Descrição do vídeo | link | `open_comments` |
-| 3 | Autor | link | `open_profile` |
-| 4 | Vídeo anterior | botão | `previous_video` |
-| 5 | Pausar / Reproduzir | botão | `toggle_playback` |
-| 6 | Próximo vídeo | botão | `next_video` |
-| 7 | Volume | controle deslizante | `volume_up` / `volume_down` |
-| 8 | Progresso | controle deslizante | `seek_forward_15` / `seek_back_15` |
-| 9 | Curtir | botão | `toggle_like` |
-| 10 | Salvar | botão | `toggle_favorite` |
-| 11 | Baixar vídeo | botão | `download_video` |
-| 12 | Compartilhar | botão | `copy_link` |
-| 13 | Ocultar interface | botão | `toggle_interface` |
-| 14 | Comentários | botão | `open_comments` |
+| 2 | Pesquisar | botão | `search` |
+| 3 | Ocultar interface | botão | `toggle_interface` |
+| 4 | Descrição do vídeo | link | `open_comments` |
+| 5 | Autor | link | `open_profile` |
+| 6 | Vídeo anterior | botão | `previous_video` |
+| 7 | Pausar / Reproduzir | botão | `toggle_playback` |
+| 8 | Próximo vídeo | botão | `next_video` |
+| 9 | Volume | controle deslizante | `volume_up` / `volume_down` |
+| 10 | Progresso | controle deslizante | `seek_forward_15` / `seek_back_15` |
+| 11 | Ações | botão | nova: abre o menu de ações |
 
-Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–14).
+Seções: **Vídeo** (4–5) e **Reprodução** (6–10). O botão Ações fica depois delas.
+
+### Menu Ações
+
+Pedido depois dos três blocos: os botões de ação soltos alongavam o caminho e
+viraram um menu nativo.
+
+| # | Item | Ação existente |
+|---|---|---|
+| 1 | Curtir | `toggle_like` |
+| 2 | Comentários | `open_comments` |
+| 3 | Baixar vídeo | `download_video` |
+| 4 | Salvar | `toggle_favorite` |
+| 5 | Compartilhar | `copy_link` |
+
+- Enter ou Espaço no botão abre o menu, já no primeiro item. Setas para cima e
+  para baixo andam entre os itens, Enter aciona, Esc fecha sem fazer nada.
+- Ao fechar, o foco volta para o botão Ações. A ação só roda depois que o menu
+  fecha, porque ela pode levar o foco para outra tela.
+- Cada item mostra o atalho configurado da ação.
+- Só as setas para cima e para baixo andam no menu; as laterais e o Tab não
+  fazem nada.
+- Numa live do TikTok, o menu começa pelas funções do chat (`toggle_live_chat` e
+  `read_live_chat`). Num vídeo comum elas não aparecem, nem aqui nem no menu
+  **Ações** da barra. A live é reconhecida pelo endereço da página, a mesma regra
+  que o chat usa.
+- Ao abrir uma live, o aplicativo diz uma vez: "Você está em uma live. As funções
+  do chat estão no menu Ações."
 
 ### Navegação
 
@@ -125,7 +149,7 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–14).
 - Nos controles deslizantes, seta para a direita e para a esquerda mudam o valor;
   seta para cima e para baixo continuam andando entre os controles.
 - Quando uma rede abre a partir do menu inicial, o foco cai na **Descrição**
-  (item 2). O Voltar fica uma seta acima.
+  (item 4). Acima dela ficam Ocultar interface, Pesquisar e Voltar.
 - Ao voltar dos comentários ou da página (Esc, F6), o foco volta para o controle
   do Player em que a pessoa estava, não para o topo.
 - Seta para a direita e para a esquerda não fazem nada fora dos controles
@@ -162,8 +186,9 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–14).
   "Salvar ou remover dos salvos".
 - O estado confirmado vale para o vídeo em que foi confirmado: ao trocar de
   vídeo, os três nomes voltam ao estado desconhecido.
-- Os três botões não esperam o primeiro clique: quando o vídeo chega, e quando
-  um deles recebe o foco, o aplicativo pergunta à página se o vídeo está
+- Curtir e Salvar são itens do menu Ações; o nome é definido quando ele abre.
+- Os três nomes não esperam o primeiro clique: quando o vídeo chega, e quando
+  Pausar ou Ações recebe o foco, o aplicativo pergunta à página se o vídeo está
   curtido, salvo e pausado (uma leitura só, fora da fila de comandos, como a da
   posição). Curtido: TikTok, Instagram e YouTube. Salvo: TikTok e Instagram.
   Pausado: todas as redes. Se a página não mostrar o estado, o nome continua o
@@ -195,7 +220,7 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–14).
 
 ### Função que a rede não tem
 
-O botão some naquela rede (por exemplo, Curtir e Salvar no Kwai). O atalho
+O item não aparece no menu naquela rede (por exemplo, Curtir e Salvar no Kwai). O atalho
 continua explicando o motivo, como hoje.
 
 ### Sem anúncio ao trocar de vídeo
@@ -221,7 +246,7 @@ foco continua indo para a descrição.
 Pedido depois dos três blocos. Cada botão do Player diz, depois do nome, o
 atalho que faz a mesma coisa: "Pausar Alt+P", "Próximo vídeo Alt+Seta para
 baixo". É o atalho em uso, não o padrão, e muda junto com as Configurações.
-Voltar não tem atalho. Volume e Progresso dizem os dois atalhos, o que diminui e
+Voltar e Ações não têm atalho. Volume e Progresso dizem os dois atalhos, o que diminui e
 o que aumenta: "Volume Alt+Shift+Seta para baixo e Alt+Shift+Seta para cima".
 Os links de descrição e autor ficam como estão.
 
@@ -230,11 +255,11 @@ Os links de descrição e autor ficam como estão.
 Pedido depois dos três blocos. Um botão Pesquisar logo depois de Voltar abre a
 pesquisa que já existe (o mesmo que Alt+E), com o foco no campo, e diz
 "Pesquise aqui: digite o que procura e pressione Enter." O atalho continua sem
-essa fala, como sempre foi.
+essa fala, como sempre foi. O item de pesquisa saiu do menu **Ações** da barra.
 
 ### Ocultar interface
 
-Pedido depois dos três blocos. O botão troca o painel por uma página vazia, sem
+Pedido depois dos três blocos. O botão, abaixo de Pesquisar, troca o painel por uma página vazia, sem
 nenhum controle para percorrer; só os atalhos funcionam. A ação tem um atalho
 próprio e configurável (padrão Alt+O), que oculta e mostra: é a única forma de
 voltar, e Tab e Esc não saem da página vazia. Ao ocultar, o aplicativo anuncia
@@ -258,10 +283,11 @@ Copia o link do vídeo e anuncia "Link copiado.", exatamente como Alt+C.
 
 ### Critérios de aceite
 
-- [ ] Os 13 controles aparecem na ordem da tabela, e todos são alcançáveis com
+- [ ] As guias e os 11 controles aparecem na ordem da tabela, e todos são alcançáveis com
       Tab e com as setas para cima e para baixo.
 - [ ] Cada controle produz o mesmo resultado e o mesmo anúncio que o atalho da
       ação correspondente.
+- [ ] Enter em Ações abre o menu no primeiro item; Esc volta ao botão sem acionar nada.
 - [ ] Ao abrir uma rede, o foco está na Descrição.
 - [ ] Voltar mostra o menu inicial, pausa o vídeo e não recarrega a página.
 - [ ] O nome de Pausar/Reproduzir, Curtir e Salvar só muda após a resposta da
