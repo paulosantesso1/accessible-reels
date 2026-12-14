@@ -2102,8 +2102,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 data[field] = result[field]
         apply_player_result(data, action, result)
         if 'author' in result or 'description' in result:
-            # The video is on screen now: ask whether it is already liked.
-            self._read_player_like(name)
+            # The video is on screen now: ask what its buttons should say.
+            self._read_player_states(name=name)
         active = name == self._active_name
         if name == 'TikTok' and action == 'own_profile':
             if argument in LIBRARY_NAMES and result.get('profile_url'):

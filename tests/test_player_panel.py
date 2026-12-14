@@ -367,7 +367,7 @@ def test_focusing_a_slider_reads_the_position_outside_the_command_queue(host):
 
 
 def test_focusing_a_button_reads_nothing(host):
-    host._player_focused(focus_event(host.play_button))
+    host._player_focused(focus_event(host.previous_button))
     host.clients['TikTok'].read_position.assert_not_called()
 
 
@@ -379,6 +379,22 @@ def test_the_like_button_asks_the_page_only_while_its_state_is_unknown(host):
     assert host.like_button.GetLabel() == 'Descurtir'
     host._player_focused(focus_event(host.like_button))
     read.assert_called_once()
+
+
+def test_one_read_names_every_button_that_has_a_state(host):
+    host._player_focused(focus_event(host.favorite_button))
+    host.clients['TikTok'].read_position.call_args.args[0](
+        {'position': 3, 'liked': False, 'favorited': True, 'paused': True})
+    assert (host.like_button.GetLabel(), host.favorite_button.GetLabel(), host.play_button.GetLabel()) == (
+        'Curtir', 'Remover dos salvos', 'Reproduzir')
+
+
+def test_the_play_button_reads_again_because_playback_changes_by_itself(host):
+    host.platform_data['TikTok']['paused'] = False
+    host._render_player()
+    host._player_focused(focus_event(host.play_button))
+    host.clients['TikTok'].read_position.call_args.args[0]({'position': 3, 'paused': True})
+    assert host.play_button.GetLabel() == 'Reproduzir'
 
 
 def test_a_failed_position_read_is_not_announced(host):

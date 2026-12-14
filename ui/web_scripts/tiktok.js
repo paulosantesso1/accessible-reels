@@ -2273,6 +2273,9 @@
   globalThis.__accessibleActiveVideo = activeVideo;
   globalThis.__accessibleLikeState = () =>
     readState(findNearVideo(LIKE_SELECTORS), /descurtir|unlike|remove like/i, /curtir|like/i);
+  globalThis.__accessibleFavoriteState = () =>
+    readState(findNearVideo(FAVORITE_SELECTORS), /remover dos favoritos|remove from favorites|unfavorite/i,
+      /adicionar aos favoritos|favoritar|favorite/i);
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.type !== "accessible-reels-command") return false;
     execute(message.action, message.argument)

@@ -98,8 +98,10 @@ def apply_player_result(data, action, result):
         data['paused'] = result['paused']
     if action == 'toggle_like' and isinstance(result.get('state'), bool):
         data['liked'] = result['state']
-    if action == 'position' and isinstance(result.get('liked'), bool):
-        data['liked'] = result['liked']
+    if action == 'position':
+        for key in ('liked', 'favorited'):
+            if isinstance(result.get(key), bool):
+                data[key] = result[key]
     if action == 'toggle_favorite' and isinstance(result.get('state'), bool):
         data['favorited'] = result['state']
     if isinstance(result.get('volume'), (int, float)) and action in ('volume_up', 'volume_down', 'position'):
@@ -340,8 +342,8 @@ class PlayerPanelMixin:
         self.player_focus_target = control
         if isinstance(control, wx.Slider):
             self._read_player_position()
-        elif control is self.like_button:
-            self._read_player_like()
+        elif control in (self.like_button, self.favorite_button, self.play_button):
+            self._read_player_states(control)
 
     def _player_slider_blur(self, event):
         event.Skip()
@@ -378,23 +380,36 @@ class PlayerPanelMixin:
             finally:
                 self._player_reading = False
 
-    def _read_player_like(self, name=None):
-        """Ask the page whether the video is liked, so the button says Curtir or Descurtir."""
+    def _read_player_states(self, control=None, name=None):
+        """Ask the page what the buttons with a state should say.
+
+        Liked, saved and paused come in one read, so each button is named for
+        what it will do without waiting for a first click.
+        """
         name = name or self._active_name
         data = self.platform_data.get(name)
         client = self.clients.get(name)
-        if client is None or not isinstance(data, dict) or isinstance(data.get('liked'), bool):
+        if client is None or not isinstance(data, dict):
+            return
+        key = {getattr(self, 'like_button', None): 'liked',
+               getattr(self, 'favorite_button', None): 'favorited'}.get(control)
+        # A like or a save only changes through the app, so a known one is kept.
+        # Playback also changes by itself (the video ends, the page pauses it).
+        if key and isinstance(data.get(key), bool):
             return
         # Outside the command queue, like the position: it must not hold a shortcut back.
-        client.read_position(lambda result, name=name: self._player_like_read(name, result))
+        client.read_position(lambda result, name=name: self._player_states_read(name, result))
 
-    def _player_like_read(self, name, result):
+    def _player_states_read(self, name, result):
         if self._closing_app or name not in self.platform_data or not isinstance(result, dict):
             return
-        if isinstance(result.get('liked'), bool):
-            self.platform_data[name]['liked'] = result['liked']
-            if name == self._active_name:
-                self._render_player()
+        data = self.platform_data[name]
+        before = tuple(data.get(key) for key in ('liked', 'favorited', 'paused'))
+        for key in ('liked', 'favorited', 'paused'):
+            if isinstance(result.get(key), bool):
+                data[key] = result[key]
+        if name == self._active_name and before != tuple(data.get(key) for key in ('liked', 'favorited', 'paused')):
+            self._render_player()
 
     def _build_hidden_page(self):
         """An empty page: nothing to walk through, only the shortcuts."""

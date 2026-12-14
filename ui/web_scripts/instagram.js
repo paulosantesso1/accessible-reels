@@ -955,6 +955,11 @@
     const button = video && buttonNamed(reelRoot(video), /^(curtir|descurtir|like|unlike)$/i);
     return button ? /^(descurtir|unlike)$/i.test(label(button)) : null;
   };
+  globalThis.__accessibleFavoriteState = () => {
+    const video = activeVideo();
+    const button = video && buttonNamed(reelRoot(video), /^(salvar|remover|remover dos salvos|save|unsave|remove)$/i);
+    return button ? /^(remover|remover dos salvos|unsave|remove)$/i.test(label(button)) : null;
+  };
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type !== "accessible-reels-command" || message.platform !== "instagram") return false;
     enqueue(message.action, message.argument).then(result => sendResponse({ok: true, ...result}))

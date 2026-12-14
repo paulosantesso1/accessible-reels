@@ -72,12 +72,14 @@
     if (!video) return null;
     const state = {position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : null,
                    paused: video.paused, volume: video.muted ? 0 : video.volume};
-    // Whether the video is liked, when the page shows it: the Player's button
-    // is then named Curtir or Descurtir instead of both.
-    try {
-      const liked = globalThis.__accessibleLikeState?.();
-      if (typeof liked === 'boolean') state.liked = liked;
-    } catch (_error) {
+    // Whether the video is liked or saved, when the page shows it: the Player's
+    // buttons are then named for what they will do instead of for both.
+    for (const [key, read] of [['liked', '__accessibleLikeState'], ['favorited', '__accessibleFavoriteState']]) {
+      try {
+        const value = globalThis[read]?.();
+        if (typeof value === 'boolean') state[key] = value;
+      } catch (_error) {
+      }
     }
     return state;
   };
