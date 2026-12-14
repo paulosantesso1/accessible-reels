@@ -31,6 +31,8 @@ SLIDER_KEYS = {
 }
 # Keys a native slider would act on by itself. The value only changes through
 # the existing actions, so these are swallowed instead of moving the thumb.
+# The two actions each slider runs, lower first, for the shortcuts in its name.
+SLIDER_ACTIONS = {'volume': ('volume_down', 'volume_up'), 'progress': ('seek_back_15', 'seek_forward_15')}
 SLIDER_IGNORED_KEYS = frozenset({wx.WXK_HOME, wx.WXK_END, wx.WXK_PAGEUP, wx.WXK_PAGEDOWN})
 MAX_DESCRIPTION_LINES = 6
 
@@ -44,6 +46,13 @@ def label_with_shortcut(label, action, shortcuts):
     """A button's name followed by the key that runs the same action, as in 'Pausar Alt+P'."""
     key = (shortcuts or {}).get(action)
     return f'{label} {display_shortcut(key)}' if key else label
+
+
+def slider_name(name, kind, shortcuts):
+    """A slider's name followed by the two keys that move it."""
+    keys = [display_shortcut(shortcuts[action]) for action in SLIDER_ACTIONS[kind]
+            if (shortcuts or {}).get(action)]
+    return f"{name} {' e '.join(keys)}" if keys else name
 
 
 def one_line(text, fallback):
@@ -172,6 +181,7 @@ class PlayerPanelMixin:
             parent_sizer.Add(wx.StaticText(parent, label=name), 0, wx.LEFT | wx.TOP, 4)
             control = wx.Slider(parent, value=0, minValue=0, maxValue=100)
             control.kind = kind
+            control.base_name = name
             control.accessible = SliderAccessible(control, name)
             control.SetAccessible(control.accessible)
             control.Bind(wx.EVT_KILL_FOCUS, self._player_slider_blur)
@@ -180,6 +190,7 @@ class PlayerPanelMixin:
             return add(control, kind, parent_sizer)
 
         self.back_button = button(page, 'Voltar', 'back', sizer)
+        self.search_button = button(page, 'Pesquisar', 'search', sizer)
 
         video = wx.StaticBoxSizer(wx.VERTICAL, page, 'Vídeo')
         box = video.GetStaticBox()
@@ -220,6 +231,10 @@ class PlayerPanelMixin:
         action = self._player_actions[control]
         if action == 'back':
             self.back_to_start_menu()
+        elif action == 'search':
+            self._invoke_shortcut(action)
+            # The shortcut stays silent as it always was; the button says what to do next.
+            self.status('Pesquise aqui: digite o que procura e pressione Enter.')
         else:
             self._invoke_shortcut(action)
 
@@ -277,6 +292,8 @@ class PlayerPanelMixin:
         shortcuts = getattr(self, 'shortcuts', None)
         for control, label in self._player_names.items():
             self._set_player_label(control, label_with_shortcut(label, self._player_actions[control], shortcuts))
+        for slider in (self.volume_slider, self.progress_slider):
+            slider.accessible.name = slider_name(slider.base_name, slider.kind, shortcuts)
         unsupported = PLAYER_UNSUPPORTED.get(name, ())
         changed = False
         for control, action in self._player_actions.items():

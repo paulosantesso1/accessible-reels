@@ -81,7 +81,7 @@ def main():
             assert frame.author_link.GetLabel() == '@ana'
             # Arrow keys walk every control, top to bottom, sliders included.
             key(wx.WXK_UP)
-            assert wx.Window.FindFocus() is frame.back_button
+            assert wx.Window.FindFocus() is frame.search_button
             walked = []
             for _ in range(12):
                 key(wx.WXK_DOWN)
@@ -116,9 +116,9 @@ def main():
             client.read_position.call_args.args[0]({'position': 12, 'duration': 45, 'paused': False, 'volume': 0.4})
             assert status.call_count == spoken
             assert exposed(frame.progress_slider, ACC_ROLE) == ROLE_SLIDER
-            assert exposed(frame.progress_slider, ACC_NAME) == 'Progresso'
+            assert exposed(frame.progress_slider, ACC_NAME).startswith('Progresso ')
             assert exposed(frame.progress_slider, ACC_VALUE) == '12 segundos de 45 segundos'
-            assert exposed(frame.volume_slider, ACC_NAME) == 'Volume'
+            assert exposed(frame.volume_slider, ACC_NAME).startswith('Volume ')
             assert exposed(frame.volume_slider, ACC_VALUE) == '40%'
             assert exposed(frame.play_button, ACC_NAME).startswith('Pausar ')
             # Right arrow seeks 15 seconds, announced like Alt+Shift+Right.

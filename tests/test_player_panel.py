@@ -149,7 +149,7 @@ def labels(frame):
 
 def test_controls_come_in_the_order_of_the_spec(host):
     assert labels(host) == [
-        'Voltar', 'Sem descrição disponível.', 'Não identificado',
+        'Voltar', 'Pesquisar', 'Sem descrição disponível.', 'Não identificado',
         'Vídeo anterior', 'Pausar ou reproduzir', 'Próximo vídeo', 'Volume', 'Progresso',
         'Curtir ou descurtir', 'Salvar ou remover dos salvos', 'Baixar vídeo', 'Compartilhar', 'Ocultar interface',
         'Comentários',
@@ -393,6 +393,19 @@ def test_each_button_tells_the_shortcut_of_its_action(host):
     assert host.comments_button.GetLabel() == 'Comentários Alt+Shift+C'
     # Voltar has no shortcut of its own.
     assert host.back_button.GetLabel() == 'Voltar'
+    assert host.search_button.GetLabel() == 'Pesquisar Alt+E'
+    assert host.volume_slider.accessible.GetName(0) == (
+        wx.ACC_OK, 'Volume Alt+Shift+Seta para baixo e Alt+Shift+Seta para cima')
+    assert host.progress_slider.accessible.GetName(0) == (
+        wx.ACC_OK, 'Progresso Alt+Shift+Seta para esquerda e Alt+Shift+Seta para direita')
+
+
+def test_the_search_button_opens_the_search_and_says_what_to_do(host):
+    host._invoke_shortcut = Mock()
+    host.status = Mock()
+    host._player_invoke(host.search_button)
+    host._invoke_shortcut.assert_called_once_with('search')
+    host.status.assert_called_once_with('Pesquise aqui: digite o que procura e pressione Enter.')
 
 
 def test_one_read_names_every_button_that_has_a_state(host):
