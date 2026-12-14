@@ -143,13 +143,14 @@ def host():
 
 
 def labels(frame):
-    return [control.GetLabel() if not isinstance(control, wx.Slider) else control.accessible.name
+    return ['Guias' if isinstance(control, wx.Notebook) else
+            control.GetLabel() if not isinstance(control, wx.Slider) else control.accessible.name
             for control in frame._player_controls()]
 
 
 def test_controls_come_in_the_order_of_the_spec(host):
     assert labels(host) == [
-        'Voltar', 'Pesquisar', 'Sem descrição disponível.', 'Não identificado',
+        'Guias', 'Voltar', 'Pesquisar', 'Sem descrição disponível.', 'Não identificado',
         'Vídeo anterior', 'Pausar ou reproduzir', 'Próximo vídeo', 'Volume', 'Progresso',
         'Curtir ou descurtir', 'Salvar ou remover dos salvos', 'Baixar vídeo', 'Compartilhar', 'Ocultar interface',
         'Comentários',
@@ -213,12 +214,12 @@ def test_arrows_stop_at_the_ends_and_tab_wraps(host):
     focused = []
     for control in host._player_order:
         control.SetFocus = lambda c=control: focused.append(c)
-    host._player_key(key_event(wx.WXK_UP), host.back_button)
+    host._player_key(key_event(wx.WXK_UP), host.player_tabs)
     host._player_key(key_event(wx.WXK_DOWN), host.comments_button)
     assert focused == []
     host._player_key(key_event(wx.WXK_TAB), host.comments_button)
-    host._player_key(key_event(wx.WXK_TAB, shift=True), host.back_button)
-    assert focused == [host.back_button, host.comments_button]
+    host._player_key(key_event(wx.WXK_TAB, shift=True), host.player_tabs)
+    assert focused == [host.player_tabs, host.comments_button]
 
 
 @pytest.mark.parametrize('key', [wx.WXK_LEFT, wx.WXK_RIGHT])
@@ -394,6 +395,76 @@ def test_the_description_height_grows_with_the_text_up_to_a_limit():
     assert wrapped_lines(700, 300) == 3
     assert wrapped_lines(90000, 300) == MAX_DESCRIPTION_LINES
     assert wrapped_lines(0, 300) == 1
+
+
+def test_the_tabs_name_the_feed_and_the_two_lists(host):
+    tabs = host.player_tabs
+    assert [tabs.GetPageText(index) for index in range(tabs.GetPageCount())] == [
+        'Feed inicial', 'Vídeos curtidos', 'Vídeos favoritos']
+    assert tabs.GetSelection() == 0
+    # Left and Right belong to the tabs; on a button they are swallowed.
+    assert host._player_key(key_event(wx.WXK_RIGHT), tabs) is False
+    assert host._player_key(key_event(wx.WXK_RIGHT), host.back_button) is True
+    assert tabs.GetSelection() == 0
+
+
+def test_a_tab_runs_the_action_that_already_exists(host):
+    host.open_library, host.home = Mock(), Mock()
+    host._open_player_tab(1)
+    host._open_player_tab(2)
+    host._open_player_tab(0)
+    assert [call.args for call in host.open_library.call_args_list] == [('liked',), ('favorites',)]
+    host.home.assert_called_once_with()
+
+
+@pytest.mark.parametrize('platform, start, key, message', [
+    ('Instagram', 0, wx.WXK_RIGHT, 'O Instagram não tem a lista de vídeos curtidos.'),
+    ('YouTube', 1, wx.WXK_RIGHT, 'O YouTube Shorts não tem a lista de vídeos favoritos.'),
+    ('Kwai', 0, wx.WXK_RIGHT, 'O Kwai não tem a lista de vídeos curtidos.'),
+])
+def test_a_tab_the_platform_lacks_is_refused_with_a_message(host, platform, start, key, message):
+    host._active_name = platform
+    host.status = Mock()
+    host.player_tabs.ChangeSelection(start)
+    # Used here, so the native control never shows the tab as selected.
+    assert host._player_key(key_event(key), host.player_tabs) is True
+    host.status.assert_called_once_with(message)
+    assert host.player_tabs.GetSelection() == start
+
+
+def test_a_tab_the_platform_has_is_left_to_the_native_control(host):
+    host.status = Mock()
+    for platform, start, key in (('TikTok', 0, wx.WXK_RIGHT), ('TikTok', 1, wx.WXK_RIGHT),
+                                 ('YouTube', 0, wx.WXK_RIGHT), ('Instagram', 0, wx.WXK_LEFT),
+                                 ('TikTok', 2, wx.WXK_RIGHT)):
+        host._active_name = platform
+        host.player_tabs.ChangeSelection(start)
+        assert host._player_key(key_event(key), host.player_tabs) is False
+    host.status.assert_not_called()
+
+
+def test_a_refused_tab_reached_with_the_mouse_goes_back(host):
+    host._active_name = 'Instagram'
+    host.status, host.open_library = Mock(), Mock()
+    host.player_tabs.ChangeSelection(1)
+    event = Mock()
+    event.GetSelection.return_value, event.GetOldSelection.return_value = 1, 0
+    host._player_tab_changed(event)
+    assert host.player_tabs.GetSelection() == 0
+    host.status.assert_called_once_with('O Instagram não tem a lista de vídeos curtidos.')
+    host.open_library.assert_not_called()
+
+
+def test_the_selected_tab_follows_what_is_open_without_running_anything(host):
+    host.open_library, host.home = Mock(), Mock()
+    host.platform_data['TikTok']['player_tab'] = 'liked'
+    host._render_player()
+    assert host.player_tabs.GetSelection() == 1
+    host.platform_data['TikTok'].pop('player_tab')
+    host._render_player()
+    assert host.player_tabs.GetSelection() == 0
+    host.open_library.assert_not_called()
+    host.home.assert_not_called()
 
 
 def test_each_button_tells_the_shortcut_of_its_action(host):

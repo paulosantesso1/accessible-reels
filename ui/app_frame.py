@@ -510,6 +510,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if self.network.GetStringSelection() == name:
             if was_active:
                 self.platform_data[name]['is_list_mode'] = False
+                self.platform_data[name].pop('player_tab', None)
                 self.clients[name].navigate(PLATFORM_URLS[name])
                 self._reset_player_video(name)
                 self.status('Atualizando feed do ' + name + '...')
@@ -542,6 +543,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if self._active_name != 'TikTok' or 'TikTok' not in self.clients:
             return
         self._reset_library_state('TikTok')
+        self.platform_data['TikTok']['player_tab'] = kind
         self.status(f'Procurando seus vídeos {label} no TikTok...')
 
     def _open_youtube_library(self, kind):
@@ -563,6 +565,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if self._active_name != 'YouTube' or 'YouTube' not in self.clients:
             return
         self._reset_library_state('YouTube')
+        self.platform_data['YouTube']['player_tab'] = kind
         self.status('Procurando os Shorts que você curtiu no YouTube...')
 
     def _reset_library_state(self, name):
@@ -1765,6 +1768,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if getattr(self, '_live_chat_open', False):
                 self._close_live_chat(notify=False)
             self.platform_data[self._active_name]['is_list_mode'] = False
+            self.platform_data[self._active_name].pop('player_tab', None)
             self.clients[self._active_name].set_active(True)
             self.clients[self._active_name].navigate(PLATFORM_URLS[self._active_name])
             self._reset_player_video(self._active_name)

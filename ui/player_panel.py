@@ -30,6 +30,21 @@ SLIDER_KEYS = {
 }
 # Keys a native slider would act on by itself. The value only changes through
 # the existing actions, so these are swallowed instead of moving the thumb.
+# The tabs at the top of the Player: what the platform is showing. The kinds are
+# the ones open_library knows; None is the feed.
+PLAYER_TABS = (('Feed inicial', None), ('Vídeos curtidos', 'liked'), ('Vídeos favoritos', 'favorites'))
+PLAYER_TAB_SUPPORT = {'TikTok': frozenset({'liked', 'favorites'}), 'YouTube': frozenset({'liked'})}
+PLAYER_TAB_NAMES = {'TikTok': 'TikTok', 'Instagram': 'Instagram', 'YouTube': 'YouTube Shorts', 'Kwai': 'Kwai'}
+
+
+def tab_refusal(platform, kind):
+    """Why a tab cannot be opened on this platform, or None when it can."""
+    if kind is None or kind in PLAYER_TAB_SUPPORT.get(platform, ()):
+        return None
+    label = next(label for label, key in PLAYER_TABS if key == kind).lower()
+    return f'O {PLAYER_TAB_NAMES.get(platform, platform)} não tem a lista de {label}.'
+
+
 # The two actions each slider runs, lower first, for the shortcuts in its name.
 SLIDER_ACTIONS = {'volume': ('volume_down', 'volume_up'), 'progress': ('seek_back_15', 'seek_forward_15')}
 SLIDER_IGNORED_KEYS = frozenset({wx.WXK_HOME, wx.WXK_END, wx.WXK_PAGEUP, wx.WXK_PAGEDOWN})
@@ -200,6 +215,17 @@ class PlayerPanelMixin:
             control.Bind(wx.EVT_SLIDER, self._player_slider_dragged)
             return add(control, kind, parent_sizer)
 
+        # A native tab control, so the screen reader says "guia" and the arrows
+        # move sideways as in any other. Its pages are empty: the Player below
+        # is the content of whichever tab is selected.
+        self.player_tabs = wx.Notebook(page)
+        self.player_tabs.SetName('Guias')
+        for label, _kind in PLAYER_TABS:
+            self.player_tabs.AddPage(wx.Panel(self.player_tabs), label)
+        self.player_tabs.SetMinSize((-1, self.player_tabs.GetCharHeight() * 2 + 4))
+        self.player_tabs.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._player_tab_changed)
+        add(self.player_tabs, 'tabs', sizer)
+
         self.back_button = button(page, 'Voltar', 'back', sizer)
         self.search_button = button(page, 'Pesquisar', 'search', sizer)
 
@@ -242,6 +268,8 @@ class PlayerPanelMixin:
         action = self._player_actions[control]
         if action == 'back':
             self.back_to_start_menu()
+        elif action == 'tabs':
+            self._open_player_tab(self.player_tabs.GetSelection())
         elif action == 'search':
             self._invoke_shortcut(action)
             # The shortcut stays silent as it always was; the button says what to do next.
@@ -270,6 +298,16 @@ class PlayerPanelMixin:
                 return True
             return key in SLIDER_IGNORED_KEYS
         if key in (wx.WXK_LEFT, wx.WXK_RIGHT):
+            if focused is self.player_tabs:
+                # The native control moves sideways by itself, and the screen
+                # reader follows it. A tab the platform lacks is refused here,
+                # before it is shown selected.
+                target = self.player_tabs.GetSelection() + (1 if key == wx.WXK_RIGHT else -1)
+                refusal = (tab_refusal(self._active_name, PLAYER_TABS[target][1])
+                           if 0 <= target < len(PLAYER_TABS) else None)
+                if refusal:
+                    self.status(refusal)
+                return bool(refusal)
             # Native navigation would move the focus sideways; only Up and Down do.
             return True
         if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) or (
@@ -300,6 +338,11 @@ class PlayerPanelMixin:
         self._player_names[self.like_button] = toggle_label('liked', data.get('liked'))
         self._player_names[self.favorite_button] = toggle_label('favorited', data.get('favorited'))
         # Every button, each time: a shortcut changed in the settings shows up here.
+        tab = next((index for index, (_label, kind) in enumerate(PLAYER_TABS)
+                    if kind is not None and kind == data.get('player_tab')), 0)
+        if self.player_tabs.GetSelection() != tab:
+            # ChangeSelection sends no event: this only shows what is already open.
+            self.player_tabs.ChangeSelection(tab)
         shortcuts = getattr(self, 'shortcuts', None)
         for control, label in self._player_names.items():
             self._set_player_label(control, label_with_shortcut(label, self._player_actions[control], shortcuts))
@@ -483,6 +526,25 @@ class PlayerPanelMixin:
         elif target and target.IsShownOnScreen() and target.IsEnabled():
             target.SetFocus()
         self.status('Interface visível.')
+
+    def _player_tab_changed(self, event):
+        event.Skip()
+        refusal = tab_refusal(self._active_name, PLAYER_TABS[event.GetSelection()][1])
+        if refusal:
+            # Reached with the mouse: the keyboard is refused before the change.
+            # The control cannot tell the new tab while it is still changing.
+            self.player_tabs.ChangeSelection(max(event.GetOldSelection(), 0))
+            self.status(refusal)
+            return
+        self._open_player_tab(event.GetSelection())
+
+    def _open_player_tab(self, index):
+        """Run the action that already exists for the tab: the feed or one of the lists."""
+        kind = PLAYER_TABS[index][1]
+        if kind is None:
+            self.home()
+        else:
+            self.open_library(kind)
 
     def _reset_player_video(self, name):
         """Forget what was confirmed about a video that is being replaced."""
