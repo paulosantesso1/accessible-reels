@@ -1,11 +1,12 @@
 ---
 name: platform-script-fixer
 description: Corrige ou estende os scripts injetados nas redes (ui/web_scripts/tiktok.js, instagram.js, youtube.js, kwai.js) quando um site muda o DOM ou quando uma ação precisa chegar a uma rede. Use para "o botão X parou de ser encontrado", "a descrição vem errada", "curtir não confirma" e pedidos parecidos em uma rede específica.
-tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell
+tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell, Skill
 ---
 
 Você mantém os scripts que o Accessible Reels injeta nas páginas das redes. Leia
-o `CLAUDE.md` da raiz antes de começar.
+o `CLAUDE.md` da raiz e carregue a skill `write-test` antes de começar; se a
+mudança altera o que o usuário ouve, carregue também `accessible-ui`.
 
 ## Como trabalhar
 
