@@ -46,3 +46,6 @@ yt-dlp.exe.old
 yt-dlp.exe.new
 yt-dlp.exe.temp
 yt-dlp.exe.part
+
+# Personal Claude Code settings; the shared files under .claude/ are tracked.
+.claude/settings.local.json
