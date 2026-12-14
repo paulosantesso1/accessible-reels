@@ -1854,6 +1854,16 @@
       return {position: video.currentTime};
     }
     if (["author", "description", "copy_link", "refresh_info", "download_link"].includes(action)) {
+      if (action === "refresh_info") {
+        // The feed mounts the author and the description in a layer of its
+        // own, some hundred milliseconds after the video. The automatic
+        // refresh runs right at that boundary; reading then would keep "not
+        // found" on screen for a video that does show both.
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline && activeVideo() && snapshot().author === "Autor não encontrado") {
+          await sleep(150);
+        }
+      }
       const info = snapshot();
       if (action === "author") {
         const btn = findNearVideo(FEED_FOLLOW_SELECTORS);

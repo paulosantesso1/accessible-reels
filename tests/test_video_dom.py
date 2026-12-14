@@ -1345,6 +1345,33 @@ TIKTOK_REAL_COMMENTS_PAGE = '''
   </script>'''
 
 
+def test_tiktok_refresh_waits_for_the_author_layer_mounted_after_the_video(page):
+    # The feed of December 2026: the video sits in the item, while the author
+    # and the description arrive later, in a layer outside it.
+    page.set_content('''
+      <main><div data-e2e="anchoring-player-column">
+        <article data-e2e="recommend-list-item-container"><section data-e2e="feed-video">
+          <video id="active" style="width:300px;height:400px"></video></section></article>
+        <div data-e2e="anchoring-chrome-host" id="chrome"></div>
+      </div></main>
+      <script>
+        setTimeout(() => {
+          document.getElementById('chrome').innerHTML = `
+            <div data-e2e="anchoring-description-layer">
+              <div data-e2e="cinema-creator-identity">
+                <a data-e2e="video-author-avatar" href="/@ana.silva"><img alt="ana.silva"></a>
+                <a href="/@ana.silva"><p>Ana Silva</p></a>
+              </div>
+              <div data-e2e="multiline-text-content"><div data-e2e="video-desc">Receita de bolo</div></div>
+            </div>`;
+        }, 700);
+      </script>''')
+    install_embedded_tiktok(page)
+    info = page.evaluate("command('refresh_info')")
+    assert (info['author'], info['description']) == ('@ana.silva', 'Receita de bolo')
+    assert info['profile_url'] == 'https://www.tiktok.com/@ana.silva'
+
+
 def test_tiktok_lists_each_comment_once_with_its_author(page):
     page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
     install_embedded_tiktok(page)
