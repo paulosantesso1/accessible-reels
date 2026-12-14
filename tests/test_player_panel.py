@@ -381,6 +381,21 @@ def test_the_like_button_asks_the_page_only_while_its_state_is_unknown(host):
     read.assert_called_once()
 
 
+def test_a_description_with_emoji_is_shown_instead_of_crashing(host):
+    text = 'Uma ida à mercearia 🍌🥺 e uma história 👀 que merece ser acompanhada até o final 🔔 ' * 3
+    host.platform_data['TikTok']['description'] = text
+    host._render_player()
+    assert host.description_link.GetLabel() == ' '.join(text.split())
+
+
+def test_the_description_height_grows_with_the_text_up_to_a_limit():
+    from ui.player_panel import MAX_DESCRIPTION_LINES, wrapped_lines
+    assert wrapped_lines(100, 300) == 1
+    assert wrapped_lines(700, 300) == 3
+    assert wrapped_lines(90000, 300) == MAX_DESCRIPTION_LINES
+    assert wrapped_lines(0, 300) == 1
+
+
 def test_each_button_tells_the_shortcut_of_its_action(host):
     from ui.shortcuts import DEFAULT_SHORTCUTS
     host.shortcuts = dict(DEFAULT_SHORTCUTS, toggle_like='Ctrl+L')

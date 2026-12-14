@@ -6,7 +6,6 @@ import re
 
 import wx
 import wx.adv
-from wx.lib.wordwrap import wordwrap
 
 from app_logging import get_logger
 from ui.shortcuts import SEEK_SECONDS, display_shortcut
@@ -53,6 +52,18 @@ def slider_name(name, kind, shortcuts):
     keys = [display_shortcut(shortcuts[action]) for action in SLIDER_ACTIONS[kind]
             if (shortcuts or {}).get(action)]
     return f"{name} {' e '.join(keys)}" if keys else name
+
+
+def wrapped_lines(text_width, width):
+    """Lines a text of that width takes in a box, with room for breaks at spaces.
+
+    Measured from the whole text instead of wrapping it: wx's own wordwrap
+    indexes past the end of a text with emoji, and the Player would crash on a
+    description like most of the ones TikTok has.
+    """
+    if width <= 0 or text_width <= 0:
+        return 1
+    return min(-(-int(text_width * 1.15) // int(width)), MAX_DESCRIPTION_LINES)
 
 
 def one_line(text, fallback):
@@ -337,7 +348,7 @@ class PlayerPanelMixin:
         width = max(control.GetParent().GetClientSize().width - 24, 200)
         dc = wx.ClientDC(control)
         dc.SetFont(control.GetFont())
-        lines = min(wordwrap(text, width, dc).count('\n') + 1, MAX_DESCRIPTION_LINES)
+        lines = wrapped_lines(dc.GetTextExtent(text)[0], width)
         control.SetMinSize((-1, lines * (dc.GetCharHeight() + 2)))
         self.player_page.Layout()
 
