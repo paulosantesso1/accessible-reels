@@ -21,7 +21,7 @@ from ui.webview_focus import EmbeddedFocusMixin
 from ui.download_controls import DownloadControlsMixin
 from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVAILABLE, comment_time_text,
                                 order_has_data, sort_comments)
-from ui.player_panel import PlayerPanelMixin, apply_player_result
+from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_result
 from ui.start_menu import StartMenuMixin
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
 from ui.video_link import parse_video_link
@@ -345,6 +345,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.Bind(wx.EVT_ICONIZE, self._on_iconize)
         self.Bind(wx.EVT_CLOSE, self._closing)
         self.Bind(wx.EVT_CHAR_HOOK, self._plain_shortcuts)
+        self.Bind(wx.EVT_MENU_OPEN, self._sync_live_menu)
         self.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE))
         self._refresh_session_controls()
         # Nothing is spoken here: the focused list announces itself, and a status
@@ -422,11 +423,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         for label, action in [
             ('Curtir ou descurtir', 'toggle_like'), ('Salvar ou remover dos salvos', 'toggle_favorite'),
             ('Copiar link', 'copy_link'), ('Não tenho interesse', 'not_interested'),
-            ('Comentários', 'open_comments'), ('Pesquisar vídeos', 'search'),
-            ('Ativar ou desativar leitura do chat da live', 'toggle_live_chat'),
-            ('Ler mensagens recentes do chat da live', 'read_live_chat'),
+            ('Comentários', 'open_comments'),
         ]:
             self._append_menu_item(actions, label, lambda event, a=action: self.dispatch(a), key(action))
+        self._set_up_live_menu(actions, [
+            self._append_menu_item(actions, label, lambda event, a=action: self.dispatch(a), key(action))
+            for action, label in LIVE_CHAT_ITEMS])
         bar.Append(actions, '&Ações')
 
         help_menu = wx.Menu()
@@ -2199,6 +2201,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             message = f'Posição: {position // 60} minutos e {position % 60} segundos.'
         if action in ('next_video', 'previous_video', 'refresh_info'):
             message = None
+            if action == 'refresh_info' and name == 'TikTok' and active:
+                message = self._live_chat_hint() or None
         elif action == 'read_author':
             message = 'Autor: ' + data.get('author', 'Não encontrado')
         elif action == 'read_follow_status':
@@ -2213,6 +2217,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         elif action in ('toggle_playback', 'play'):
             message = 'Vídeo pausado.' if result.get('paused') else 'Reproduzindo vídeo.'
+            if action == 'play' and name == 'TikTok' and active:
+                # A link to a live starts by playing it, with no details read.
+                message = f'{message} {self._live_chat_hint()}'.strip()
             # A list item opens in a fresh document.  Playback confirms that
             # its player exists; only then can the page return the matching
             # author, description and profile URL.

@@ -7,7 +7,7 @@ import wx
 import wx.adv
 
 from ui.app_frame import MainFrame
-from ui.player_panel import (LOADING_TEXT, PlayerPanelMixin, apply_player_result, author_text,
+from ui.player_panel import (LOADING_TEXT, PlayerPanelMixin, action_menu_items, apply_player_result, author_text,
                              description_text, native_link_markup, progress_text, toggle_label, volume_text)
 
 
@@ -122,6 +122,7 @@ class Host(PlayerPanelMixin, wx.Frame):
         self.platform_data = {'TikTok': {}, 'Kwai': {}}
         self.clients = {'TikTok': Mock(pending=None, active=True), 'Kwai': Mock(pending=None, active=True)}
         self.activities = wx.Simplebook(self)
+        self.shortcuts = {'toggle_like': 'Alt+L'}
         self._invoke_shortcut = Mock()
         self._show_start_menu = Mock()
         self.dispatch = Mock()
@@ -150,10 +151,9 @@ def labels(frame):
 
 def test_controls_come_in_the_order_of_the_spec(host):
     assert labels(host) == [
-        'Guias', 'Voltar', 'Pesquisar', 'Sem descrição disponível.', 'Não identificado',
+        'Guias', 'Voltar', 'Pesquisar', 'Ocultar interface', 'Sem descrição disponível.', 'Não identificado',
         'Vídeo anterior', 'Pausar ou reproduzir', 'Próximo vídeo', 'Volume', 'Progresso',
-        'Curtir ou descurtir', 'Salvar ou remover dos salvos', 'Baixar vídeo', 'Compartilhar', 'Ocultar interface',
-        'Comentários',
+        'Ações',
     ]
     assert host.player_focus_target is host.description_link
     assert isinstance(host.description_link, wx.adv.HyperlinkCtrl)
@@ -161,10 +161,9 @@ def test_controls_come_in_the_order_of_the_spec(host):
 
 
 @pytest.mark.parametrize('attribute, action', [
+    ('hide_interface_button', 'toggle_interface'),
     ('description_link', 'open_comments'), ('author_link', 'open_profile'),
     ('previous_button', 'previous_video'), ('play_button', 'toggle_playback'), ('next_button', 'next_video'),
-    ('like_button', 'toggle_like'), ('favorite_button', 'toggle_favorite'),
-    ('download_button', 'download_video'), ('share_button', 'copy_link'), ('comments_button', 'open_comments'),
 ])
 def test_each_control_runs_the_action_of_its_shortcut(host, attribute, action):
     control = getattr(host, attribute)
@@ -173,16 +172,52 @@ def test_each_control_runs_the_action_of_its_shortcut(host, attribute, action):
 
 
 def test_button_click_runs_the_same_action(host):
-    event = wx.CommandEvent(wx.wxEVT_BUTTON, host.like_button.GetId())
-    event.SetEventObject(host.like_button)
-    host.like_button.GetEventHandler().ProcessEvent(event)
-    host._invoke_shortcut.assert_called_once_with('toggle_like')
+    event = wx.CommandEvent(wx.wxEVT_BUTTON, host.next_button.GetId())
+    event.SetEventObject(host.next_button)
+    host.next_button.GetEventHandler().ProcessEvent(event)
+    host._invoke_shortcut.assert_called_once_with('next_video')
+
+
+MENU_ACTIONS = ['toggle_like', 'open_comments', 'download_video', 'toggle_favorite', 'copy_link']
+
+
+def open_menu(host, choose=None):
+    """Press Enter on Ações; return the item texts the menu offered."""
+    shown = []
+
+    def popup(menu, position):
+        shown.extend(item.GetItemLabel() for item in menu.GetMenuItems())
+        host._invoke_shortcut.assert_not_called()
+        return wx.ID_NONE if choose is None else menu.GetMenuItems()[choose].GetId()
+
+    with patch.object(host, 'GetPopupMenuSelectionFromUser', side_effect=popup), \
+         patch('ui.player_panel.ctypes.windll.user32.PostMessageW'):
+        assert host._player_key(key_event(wx.WXK_RETURN), host.actions_button) is True
+    return shown
+
+
+def test_the_actions_menu_names_toggles_by_the_confirmed_state():
+    assert action_menu_items('TikTok', {'liked': True, 'favorited': False}) == [
+        ('toggle_like', 'Descurtir'), ('open_comments', 'Comentários'), ('download_video', 'Baixar vídeo'),
+        ('toggle_favorite', 'Salvar'), ('copy_link', 'Compartilhar')]
+    assert action_menu_items('TikTok', {})[0] == ('toggle_like', 'Curtir ou descurtir')
+
+
+@pytest.mark.parametrize('index, action', list(enumerate(MENU_ACTIONS)))
+def test_choosing_a_menu_item_runs_the_action_of_its_shortcut(host, index, action):
+    open_menu(host, choose=index)
+    host._invoke_shortcut.assert_called_once_with(action)
+
+
+def test_leaving_the_menu_with_esc_runs_nothing(host):
+    assert open_menu(host)[:2] == ['Curtir ou descurtir\tAlt+L', 'Comentários']
+    host._invoke_shortcut.assert_not_called()
 
 
 def test_space_activates_a_link_but_is_left_to_native_buttons(host):
     assert host._player_key(key_event(wx.WXK_SPACE), host.author_link) is True
     host._invoke_shortcut.assert_called_once_with('open_profile')
-    assert host._player_key(key_event(wx.WXK_SPACE), host.like_button) is False
+    assert host._player_key(key_event(wx.WXK_SPACE), host.actions_button) is False
 
 
 @pytest.mark.parametrize('slider, key, action', [
@@ -215,16 +250,16 @@ def test_arrows_stop_at_the_ends_and_tab_wraps(host):
     for control in host._player_order:
         control.SetFocus = lambda c=control: focused.append(c)
     host._player_key(key_event(wx.WXK_UP), host.player_tabs)
-    host._player_key(key_event(wx.WXK_DOWN), host.comments_button)
+    host._player_key(key_event(wx.WXK_DOWN), host.actions_button)
     assert focused == []
-    host._player_key(key_event(wx.WXK_TAB), host.comments_button)
+    host._player_key(key_event(wx.WXK_TAB), host.actions_button)
     host._player_key(key_event(wx.WXK_TAB, shift=True), host.player_tabs)
-    assert focused == [host.player_tabs, host.comments_button]
+    assert focused == [host.player_tabs, host.actions_button]
 
 
 @pytest.mark.parametrize('key', [wx.WXK_LEFT, wx.WXK_RIGHT])
 def test_sideways_arrows_do_not_move_the_focus_off_a_button(host, key):
-    assert host._player_key(key_event(key), host.like_button) is True
+    assert host._player_key(key_event(key), host.actions_button) is True
     host._invoke_shortcut.assert_not_called()
 
 
@@ -233,23 +268,16 @@ def focus_event(control):
 
 
 def test_the_player_remembers_the_control_to_return_to(host):
-    host._player_focused(focus_event(host.comments_button))
-    assert host.player_focus_target is host.comments_button
+    host._player_focused(focus_event(host.actions_button))
+    assert host.player_focus_target is host.actions_button
     host._focus_player_top()
     assert host.player_focus_target is host.description_link
 
 
-def test_a_hidden_control_is_not_the_one_to_return_to(host):
-    host._player_focused(focus_event(host.like_button))
-    host._active_name = 'Kwai'
-    host._render_player()
-    assert host.player_focus_target is host.description_link
-
-
 def test_shortcut_keys_and_other_screens_are_not_taken(host):
-    assert host._player_key(key_event(wx.WXK_DOWN, alt=True), host.like_button) is False
+    assert host._player_key(key_event(wx.WXK_DOWN, alt=True), host.play_button) is False
     assert host._player_key(key_event(wx.WXK_DOWN), wx.Panel(host)) is False
-    assert host._player_key(key_event(ord('A')), host.like_button) is False
+    assert host._player_key(key_event(ord('A')), host.play_button) is False
 
 
 def test_window_key_hook_asks_the_player_first():
@@ -257,9 +285,9 @@ def test_window_key_hook_asks_the_player_first():
     frame.activities.GetSelection.return_value = 0
     frame._player_key.return_value = True
     event = key_event(wx.WXK_DOWN)
-    with patch('ui.app_frame.wx.Window.FindFocus', return_value=frame.like_button):
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=frame.actions_button):
         MainFrame._plain_shortcuts(frame, event)
-    frame._player_key.assert_called_once_with(event, frame.like_button)
+    frame._player_key.assert_called_once_with(event, frame.actions_button)
     event.Skip.assert_not_called()
 
 
@@ -270,14 +298,12 @@ def test_render_shows_details_and_confirmed_names(host):
     assert host.description_link.GetLabel() == 'Gato tocando piano'
     assert host.author_link.GetLabel() == '@ana'
     assert host.play_button.GetLabel() == 'Pausar'
-    assert host.like_button.GetLabel() == 'Descurtir'
-    assert host.favorite_button.GetLabel() == 'Salvar'
 
 
 def test_render_does_not_rewrite_an_unchanged_name(host):
-    host.platform_data['TikTok'].update(author='@ana', description='x', liked=True)
+    host.platform_data['TikTok'].update(author='@ana', description='x', paused=True)
     host._render_player()
-    with patch.object(host.like_button, 'SetLabel') as set_label, \
+    with patch.object(host.play_button, 'SetLabel') as set_label, \
          patch.object(host.description_link, 'SetLabel') as set_text:
         host._render_player()
     set_label.assert_not_called()
@@ -289,7 +315,7 @@ def test_loading_text_covers_a_video_that_is_being_replaced(host):
     host._reset_player_video('TikTok')
     host._render_player()
     assert host.description_link.GetLabel() == LOADING_TEXT
-    assert host.like_button.GetLabel() == 'Curtir ou descurtir'
+    assert open_menu(host)[0].startswith('Curtir ou descurtir')
 
 
 def test_a_failed_load_stops_saying_the_video_is_loading(host):
@@ -306,15 +332,10 @@ def test_a_failed_command_reaches_the_player_before_being_announced():
     frame.status.assert_called_once_with('Faça login.')
 
 
-def test_buttons_of_a_function_the_platform_lacks_are_hidden_there(host):
+def test_actions_the_platform_lacks_are_left_out_of_the_menu(host):
     host._active_name = 'Kwai'
-    host._render_player()
-    assert not host.like_button.IsShown() and not host.favorite_button.IsShown()
-    assert 'Curtir ou descurtir' not in labels(host)
-    assert labels(host)[-4:] == ['Baixar vídeo', 'Compartilhar', 'Ocultar interface', 'Comentários']
-    host._active_name = 'TikTok'
-    host._render_player()
-    assert host.like_button.IsShown() and host.favorite_button.IsShown()
+    assert [text.split('\t')[0] for text in open_menu(host)] == [
+        'Comentários', 'Baixar vídeo', 'Compartilhar']
 
 
 def test_sliders_tell_name_and_value_in_words(host):
@@ -372,14 +393,80 @@ def test_focusing_a_button_reads_nothing(host):
     host.clients['TikTok'].read_position.assert_not_called()
 
 
-def test_the_like_button_asks_the_page_only_while_its_state_is_unknown(host):
-    host._player_focused(focus_event(host.like_button))
+LIVE_URL = 'https://www.tiktok.com/@ana/live?x=1'
+CHAT_LABELS = ['Ativar ou desativar leitura do chat da live', 'Ler mensagens recentes do chat da live']
+
+
+def show_page(host, url):
+    host.clients['TikTok'].view.GetCurrentURL.return_value = url
+
+
+def test_the_chat_comes_first_in_the_menu_only_during_a_live(host):
+    show_page(host, LIVE_URL)
+    assert [text.split('\t')[0] for text in open_menu(host)][:3] == CHAT_LABELS + ['Curtir ou descurtir']
+    open_menu(host, choose=0)
+    host._invoke_shortcut.assert_called_once_with('toggle_live_chat')
+    host._invoke_shortcut.reset_mock()
+    show_page(host, 'https://www.tiktok.com/@ana/video/1')
+    assert not any('chat' in text for text in open_menu(host))
+
+
+def test_a_tiktok_live_left_behind_adds_no_chat_to_another_platform(host):
+    show_page(host, LIVE_URL)
+    host._active_name = 'Kwai'
+    assert not any('chat' in text for text in open_menu(host))
+
+
+def test_the_menu_bar_follows_the_live_each_time_it_opens(host):
+    show_page(host, 'https://www.tiktok.com/foryou')
+    menu = wx.Menu()
+    menu.Append(wx.ID_ANY, 'Curtir')
+    host._set_up_live_menu(menu, [menu.Append(wx.ID_ANY, label) for label in CHAT_LABELS])
+    texts = lambda: [item.GetItemLabel() for item in menu.GetMenuItems()]
+    opened = Mock(GetMenu=Mock(return_value=menu))
+    assert texts() == ['Curtir']
+    for _ in range(2):
+        show_page(host, LIVE_URL)
+        host._sync_live_menu(opened)
+        host._sync_live_menu(opened)
+        assert texts() == CHAT_LABELS + ['Curtir']
+        show_page(host, 'https://www.tiktok.com/foryou')
+        host._sync_live_menu(opened)
+        assert texts() == ['Curtir']
+
+
+HINT = 'Você está em uma live. As funções do chat estão no menu Ações.'
+
+
+def test_a_live_tells_once_where_the_chat_is_and_a_video_says_nothing(host):
+    show_page(host, 'https://www.tiktok.com/@ana/video/1')
+    assert host._live_chat_hint() == ''
+    show_page(host, LIVE_URL)
+    assert [host._live_chat_hint(), host._live_chat_hint()] == [HINT, '']
+
+
+@pytest.mark.parametrize('action, result, spoken', [
+    ('refresh_info', {'ok': True, 'author': '@ana'}, HINT),
+    ('play', {'ok': True, 'paused': False}, 'Reproduzindo vídeo. ' + HINT),
+])
+def test_opening_a_live_announces_the_chat(action, result, spoken):
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {}})
+    frame._live_chat_hint.return_value = HINT
+    MainFrame._result(frame, 'TikTok', action, None, result)
+    frame.status.assert_called_once_with(spoken)
+
+
+def test_the_actions_button_asks_the_page_until_like_and_save_are_known(host):
     read = host.clients['TikTok'].read_position
-    read.assert_called_once()
+    host._player_focused(focus_event(host.actions_button))
     read.call_args.args[0]({'position': 3, 'liked': True})
-    assert host.like_button.GetLabel() == 'Descurtir'
-    host._player_focused(focus_event(host.like_button))
-    read.assert_called_once()
+    host._player_focused(focus_event(host.actions_button))
+    assert read.call_count == 2
+    read.call_args.args[0]({'position': 3, 'liked': True, 'favorited': True, 'paused': True})
+    assert [text.split('\t')[0] for text in open_menu(host)][::3] == ['Descurtir', 'Remover dos salvos']
+    assert host.play_button.GetLabel() == 'Reproduzir'
+    host._player_focused(focus_event(host.actions_button))
+    assert read.call_count == 2
 
 
 def test_a_description_with_emoji_is_shown_instead_of_crashing(host):
@@ -475,11 +562,12 @@ def test_each_button_tells_the_shortcut_of_its_action(host):
     assert host.play_button.GetLabel() == 'Pausar Alt+P'
     assert host.next_button.GetLabel() == 'Próximo vídeo Alt+Seta para baixo'
     # The key in use, not the default one.
-    assert host.like_button.GetLabel() == 'Curtir ou descurtir Ctrl+L'
-    assert host.comments_button.GetLabel() == 'Comentários Alt+Shift+C'
-    # Voltar has no shortcut of its own.
+    assert open_menu(host)[:2] == ['Curtir ou descurtir\tCtrl+L', 'Comentários\tAlt+Shift+C']
+    # Ações and Voltar have no shortcut of their own.
+    assert host.actions_button.GetLabel() == 'Ações'
     assert host.back_button.GetLabel() == 'Voltar'
     assert host.search_button.GetLabel() == 'Pesquisar Alt+E'
+    assert host.hide_interface_button.GetLabel() == 'Ocultar interface Alt+O'
     assert host.volume_slider.accessible.GetName(0) == (
         wx.ACC_OK, 'Volume Alt+Shift+Seta para baixo e Alt+Shift+Seta para cima')
     assert host.progress_slider.accessible.GetName(0) == (
@@ -492,14 +580,6 @@ def test_the_search_button_opens_the_search_and_says_what_to_do(host):
     host._player_invoke(host.search_button)
     host._invoke_shortcut.assert_called_once_with('search')
     host.status.assert_called_once_with('Pesquise aqui: digite o que procura e pressione Enter.')
-
-
-def test_one_read_names_every_button_that_has_a_state(host):
-    host._player_focused(focus_event(host.favorite_button))
-    host.clients['TikTok'].read_position.call_args.args[0](
-        {'position': 3, 'liked': False, 'favorited': True, 'paused': True})
-    assert (host.like_button.GetLabel(), host.favorite_button.GetLabel(), host.play_button.GetLabel()) == (
-        'Curtir', 'Remover dos salvos', 'Reproduzir')
 
 
 def test_the_play_button_reads_again_because_playback_changes_by_itself(host):

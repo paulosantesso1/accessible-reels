@@ -3,18 +3,20 @@ from __future__ import annotations
 
 import ctypes
 import re
+from ctypes import wintypes
 
 import wx
 import wx.adv
 
 from app_logging import get_logger
 from ui.shortcuts import SEEK_SECONDS, display_shortcut
+from ui.webview_client import is_tiktok_live_url
 
 logger = get_logger()
 
 LOADING_TEXT = 'Carregando vídeo...'
-# Controls a platform's site has no function for; they are hidden there, and the
-# shortcut keeps explaining why.
+# Actions a platform's site has no function for; the menu leaves them out there,
+# and the shortcut keeps explaining why.
 PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite'})}
 # What the page confirmed about the video on screen. It stops being true as soon
 # as another video takes its place; the volume belongs to the player and stays.
@@ -24,6 +26,19 @@ TOGGLE_LABELS = {
     'liked': {None: 'Curtir ou descurtir', True: 'Descurtir', False: 'Curtir'},
     'favorited': {None: 'Salvar ou remover dos salvos', True: 'Remover dos salvos', False: 'Salvar'},
 }
+# The Ações menu, top to bottom. A toggle names the state its label follows.
+ACTION_MENU = (
+    ('toggle_like', 'liked'),
+    ('open_comments', 'Comentários'),
+    ('download_video', 'Baixar vídeo'),
+    ('toggle_favorite', 'favorited'),
+    ('copy_link', 'Compartilhar'),
+)
+# Offered only while a live stream is on screen: a common video has no chat.
+LIVE_CHAT_ITEMS = (
+    ('toggle_live_chat', 'Ativar ou desativar leitura do chat da live'),
+    ('read_live_chat', 'Ler mensagens recentes do chat da live'),
+)
 SLIDER_KEYS = {
     'volume': {wx.WXK_RIGHT: 'volume_up', wx.WXK_LEFT: 'volume_down'},
     'progress': {wx.WXK_RIGHT: 'seek_forward_15', wx.WXK_LEFT: 'seek_back_15'},
@@ -49,11 +64,23 @@ def tab_refusal(platform, kind):
 SLIDER_ACTIONS = {'volume': ('volume_down', 'volume_up'), 'progress': ('seek_back_15', 'seek_forward_15')}
 SLIDER_IGNORED_KEYS = frozenset({wx.WXK_HOME, wx.WXK_END, wx.WXK_PAGEUP, wx.WXK_PAGEDOWN})
 MAX_DESCRIPTION_LINES = 6
+WM_KEYDOWN, VK_DOWN = 0x0100, 0x28
 
 
 def toggle_label(kind, state):
     """Button name for a state the page confirmed, or a neutral one while unknown."""
     return TOGGLE_LABELS[kind][state if isinstance(state, bool) else None]
+
+
+def action_menu_items(platform, data, live=False):
+    """(action, label) pairs the Ações menu offers for the video on screen.
+
+    In a live stream the chat comes first, so the menu opens on it.
+    """
+    unsupported = PLAYER_UNSUPPORTED.get(platform, ())
+    chat = list(LIVE_CHAT_ITEMS) if live else []
+    return chat + [(action, toggle_label(label, data.get(label)) if label in TOGGLE_LABELS else label)
+            for action, label in ACTION_MENU if action not in unsupported]
 
 
 def label_with_shortcut(label, action, shortcuts):
@@ -228,6 +255,7 @@ class PlayerPanelMixin:
 
         self.back_button = button(page, 'Voltar', 'back', sizer)
         self.search_button = button(page, 'Pesquisar', 'search', sizer)
+        self.hide_interface_button = button(page, 'Ocultar interface', 'toggle_interface', sizer)
 
         video = wx.StaticBoxSizer(wx.VERTICAL, page, 'Vídeo')
         box = video.GetStaticBox()
@@ -245,15 +273,7 @@ class PlayerPanelMixin:
         self.progress_slider = slider(box, 'Progresso', 'progress', playback)
         sizer.Add(playback, 0, wx.EXPAND | wx.ALL, 4)
 
-        actions = wx.StaticBoxSizer(wx.VERTICAL, page, 'Ações')
-        box = actions.GetStaticBox()
-        self.like_button = button(box, toggle_label('liked', None), 'toggle_like', actions)
-        self.favorite_button = button(box, toggle_label('favorited', None), 'toggle_favorite', actions)
-        self.download_button = button(box, 'Baixar vídeo', 'download_video', actions)
-        self.share_button = button(box, 'Compartilhar', 'copy_link', actions)
-        self.hide_interface_button = button(box, 'Ocultar interface', 'toggle_interface', actions)
-        self.comments_button = button(box, 'Comentários', 'open_comments', actions)
-        sizer.Add(actions, 0, wx.EXPAND | wx.ALL, 4)
+        self.actions_button = button(page, 'Ações', 'actions_menu', sizer)
 
         sizer.AddStretchSpacer()
         page.SetSizer(sizer)
@@ -268,6 +288,8 @@ class PlayerPanelMixin:
         action = self._player_actions[control]
         if action == 'back':
             self.back_to_start_menu()
+        elif action == 'actions_menu':
+            self._open_actions_menu()
         elif action == 'tabs':
             self._open_player_tab(self.player_tabs.GetSelection())
         elif action == 'search':
@@ -276,6 +298,70 @@ class PlayerPanelMixin:
             self.status('Pesquise aqui: digite o que procura e pressione Enter.')
         else:
             self._invoke_shortcut(action)
+
+    def _live_on_screen(self):
+        # Asked of the page address each time, so no stale answer outlives a live.
+        client = self.clients.get('TikTok')
+        return (self._active_name == 'TikTok' and client is not None and bool(client.active)
+                and is_tiktok_live_url(client.view.GetCurrentURL()))
+
+    def _live_chat_hint(self):
+        """Where the chat is, once per live; empty for a common video."""
+        data = self.platform_data.get('TikTok', {})
+        if not self._live_on_screen():
+            if self._active_name == 'TikTok':
+                data.pop('live_guided', None)
+            return ''
+        address = self.clients['TikTok'].view.GetCurrentURL().split('?')[0]
+        if data.get('live_guided') == address:
+            return ''
+        data['live_guided'] = address
+        return 'Você está em uma live. As funções do chat estão no menu Ações.'
+
+    def _set_up_live_menu(self, menu, items):
+        """Keep the chat items out of the menu bar until a live is on screen."""
+        self._live_menu, self._live_menu_items = menu, items
+        self._live_menu_shown = True
+        self._sync_live_menu()
+
+    def _sync_live_menu(self, event=None):
+        if event is not None:
+            event.Skip()
+            if event.GetMenu() != self._live_menu:
+                return
+        live = self._live_on_screen()
+        if live == self._live_menu_shown:
+            return
+        self._live_menu_shown = live
+        for index, item in enumerate(self._live_menu_items):
+            if live:
+                self._live_menu.Insert(index, item)
+            else:
+                self._live_menu.Remove(item)
+
+    def _open_actions_menu(self):
+        """Offer the video's actions in a native menu and run the chosen one.
+
+        Windows handles the arrows, Enter and Esc, and the focus never leaves
+        the button, so closing the menu lands back on it.
+        """
+        name = self._active_name
+        menu = wx.Menu()
+        actions = {}
+        for action, label in action_menu_items(name, self.platform_data.get(name, {}), self._live_on_screen()):
+            key = self.shortcuts.get(action, '')
+            item = menu.Append(wx.ID_ANY, label + (f'\t{display_shortcut(key)}' if key else ''))
+            actions[item.GetId()] = action
+        if wx.Platform == '__WXMSW__':
+            # A popup menu opens with nothing selected, and the screen reader
+            # would only say "menu". The menu takes this Down as its first key.
+            ctypes.windll.user32.PostMessageW(wintypes.HWND(self.GetHandle()), WM_KEYDOWN, VK_DOWN, 0)
+        position = self.ScreenToClient(self.actions_button.ClientToScreen((0, self.actions_button.GetSize().height)))
+        # Run the action only after the menu is gone: it may move the focus.
+        chosen = self.GetPopupMenuSelectionFromUser(menu, position)
+        menu.Destroy()
+        if chosen in actions:
+            self._invoke_shortcut(actions[chosen])
 
     def _player_key(self, event, focused):
         """Arrow, Tab and Enter handling for the Player. True when the key was used."""
@@ -335,8 +421,6 @@ class PlayerPanelMixin:
                               LOADING_TEXT if loading else description_text(data.get('description')))
         self._set_player_text(self.author_link, author_text(data.get('author')))
         self._player_names[self.play_button] = toggle_label('paused', data.get('paused'))
-        self._player_names[self.like_button] = toggle_label('liked', data.get('liked'))
-        self._player_names[self.favorite_button] = toggle_label('favorited', data.get('favorited'))
         # Every button, each time: a shortcut changed in the settings shows up here.
         tab = next((index for index, (_label, kind) in enumerate(PLAYER_TABS)
                     if kind is not None and kind == data.get('player_tab')), 0)
@@ -348,17 +432,6 @@ class PlayerPanelMixin:
             self._set_player_label(control, label_with_shortcut(label, self._player_actions[control], shortcuts))
         for slider in (self.volume_slider, self.progress_slider):
             slider.accessible.name = slider_name(slider.base_name, slider.kind, shortcuts)
-        unsupported = PLAYER_UNSUPPORTED.get(name, ())
-        changed = False
-        for control, action in self._player_actions.items():
-            show = action not in unsupported
-            if control.IsShown() != show:
-                if not show and self.player_focus_target is control:
-                    self.player_focus_target = self.description_link
-                if not show and wx.Window.FindFocus() is control:
-                    self.description_link.SetFocus()
-                control.Show(show)
-                changed = True
         volume = data.get('volume')
         self._set_player_slider(self.volume_slider, volume if isinstance(volume, int) else 0, 100,
                                 volume_text(volume))
@@ -368,8 +441,6 @@ class PlayerPanelMixin:
         self._set_player_slider(self.progress_slider, round(position) if known else 0,
                                 max(length, round(position) if known else 0, 1),
                                 progress_text(position, duration))
-        if changed:
-            self.player_page.Layout()
 
     def _set_player_label(self, control, label):
         # Rewriting an unchanged name would make the screen reader read it again.
@@ -426,7 +497,7 @@ class PlayerPanelMixin:
         self.player_focus_target = control
         if isinstance(control, wx.Slider):
             self._read_player_position()
-        elif control in (self.like_button, self.favorite_button, self.play_button):
+        elif control in (self.actions_button, self.play_button):
             self._read_player_states(control)
 
     def _player_slider_blur(self, event):
@@ -465,22 +536,23 @@ class PlayerPanelMixin:
                 self._player_reading = False
 
     def _read_player_states(self, control=None, name=None):
-        """Ask the page what the buttons with a state should say.
+        """Ask the page what the controls with a state should say.
 
-        Liked, saved and paused come in one read, so each button is named for
-        what it will do without waiting for a first click.
+        Liked, saved and paused come in one read, so the play button and the
+        Ações menu say what they will do without waiting for a first click.
         """
         name = name or self._active_name
         data = self.platform_data.get(name)
         client = self.clients.get(name)
         if client is None or not isinstance(data, dict):
             return
-        key = {getattr(self, 'like_button', None): 'liked',
-               getattr(self, 'favorite_button', None): 'favorited'}.get(control)
-        # A like or a save only changes through the app, so a known one is kept.
+        # A like or a save only changes through the app, so known ones are kept.
         # Playback also changes by itself (the video ends, the page pauses it).
-        if key and isinstance(data.get(key), bool):
-            return
+        if control is not None and control is getattr(self, 'actions_button', None):
+            wanted = [label for action, label in ACTION_MENU
+                      if label in TOGGLE_LABELS and action not in PLAYER_UNSUPPORTED.get(name, ())]
+            if all(isinstance(data.get(key), bool) for key in wanted):
+                return
         # Outside the command queue, like the position: it must not hold a shortcut back.
         client.read_position(lambda result, name=name: self._player_states_read(name, result))
 

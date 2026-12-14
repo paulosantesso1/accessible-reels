@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from ui.webview_client import ACTIONS, INSTAGRAM_UNAVAILABLE_SCRIPT, WebViewClient
+from ui.webview_client import ACTIONS, INSTAGRAM_UNAVAILABLE_SCRIPT, WebViewClient, is_tiktok_live_url
 
 
 def make_client(platform='TikTok'):
@@ -595,3 +595,14 @@ def test_pausing_from_the_menu_keeps_the_platform_active():
     client.pause_media()
     assert client.active is True
     assert '.pause()' in client.view.RunScriptAsync.call_args.args[0]
+
+
+@pytest.mark.parametrize('url, live', [
+    ('https://www.tiktok.com/@ana/live', True), ('https://www.tiktok.com/@ana/live/?x=1', True),
+    ('https://live.tiktok.com/@ana', True), ('https://www.tiktok.com/live', True),
+    ('https://www.tiktok.com/@ana/video/1', False), ('https://www.tiktok.com/foryou', False),
+    ('https://www.tiktok.com/@live', False), ('https://www.tiktok.com/@ana/livestream', False),
+    ('https://example.com/@ana/live', False), ('', False), (None, False),
+])
+def test_a_live_is_recognized_by_the_page_address(url, live):
+    assert is_tiktok_live_url(url) is live

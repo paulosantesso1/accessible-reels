@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import math
 import uuid
 from pathlib import Path
@@ -67,6 +68,16 @@ def belongs_to_platform(url, platform):
                 and not parsed.username and not parsed.password and parsed.port in (None, 443))
     except ValueError:
         return False
+
+
+def is_tiktok_live_url(url):
+    """Whether the page is a live stream; the same rule as isLivePage in tiktok.js."""
+    if not isinstance(url, str) or not belongs_to_platform(url, 'TikTok'):
+        return False
+    parsed = urlsplit(url)
+    path = parsed.path.lower()
+    return (parsed.hostname == 'live.tiktok.com' or path == '/live' or path.startswith('/live/')
+            or re.fullmatch(r'/@[^/]+/live/?', path) is not None)
 
 
 def same_page_target(url, expected_url):
