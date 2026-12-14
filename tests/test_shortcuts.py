@@ -10,7 +10,6 @@ from ui.app_frame import (
     comment_details_text,
     comment_list_label,
     keyboard_help_text,
-    session_summary,
     video_details_text,
     webview_browser_arguments,
 )
@@ -188,13 +187,6 @@ def test_global_tab_hook_keeps_comment_navigation_out_of_the_webview():
         MainFrame._plain_shortcuts(frame, event)
     frame._cycle_comment_focus.assert_called_once_with(webview, False)
     event.Skip.assert_not_called()
-
-
-def test_session_summary_describes_open_platforms_without_claiming_login():
-    assert session_summary(()) == ('TikTok: não aberto | Instagram: não aberto | YouTube: não aberto'
-                                   ' | Kwai: não aberto')
-    assert session_summary(('TikTok', 'Kwai')) == ('TikTok: aberto | Instagram: não aberto | YouTube: não aberto'
-                                                   ' | Kwai: aberto')
 
 
 def test_f1_help_lists_focus_and_player_shortcuts():

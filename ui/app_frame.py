@@ -19,6 +19,7 @@ from app_logging import get_logger, log_directory
 from webview_runtime import backend_version
 from ui.webview_focus import EmbeddedFocusMixin
 from ui.download_controls import DownloadControlsMixin
+from ui.start_menu import StartMenuMixin
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
 from ui.video_link import parse_video_link
 from ui.shortcuts import (MEDIA_ACTIONS, SEEK_SECONDS, SHORTCUT_DEFINITIONS, accelerator_specs,
@@ -174,15 +175,6 @@ def _copy_text_to_clipboard(text):
         user32.CloseClipboard()
 
 
-def session_summary(opened_platforms):
-    """Describe the local session state without claiming a remote login succeeded."""
-    opened = set(opened_platforms)
-    return ' | '.join(
-        f'{name}: ' + ('aberto' if name in opened else 'não aberto')
-        for name in ('TikTok', 'Instagram', 'YouTube', 'Kwai')
-    )
-
-
 def video_details_text(author, description):
     author = str(author or '').strip() or 'Não identificado'
     description = str(description or '').strip() or 'Sem descrição disponível.'
@@ -277,7 +269,7 @@ class ReleaseNotesDialog(wx.Dialog):
         self.notes.SetFocus()
 
 
-class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
+class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Frame):
     def __init__(self, *, auto_open=False):
         super().__init__(None, title='Accessible Reels', size=(1180, 850))
         os.environ['WEBVIEW2_USER_DATA_FOLDER'] = str(webview_profile_path())
@@ -316,9 +308,6 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.platform_field.SetName('Plataforma ativa')
         session_row.Add(self.platform_field, 0, wx.EXPAND | wx.BOTTOM, 3)
         layout.Add(session_row, 0, wx.EXPAND | wx.ALL, 8)
-        self.session_field = wx.StaticText(self.panel, label='')
-        self.session_field.SetName('Plataformas abertas nesta sessão')
-        layout.Add(self.session_field, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         self.status_field = wx.StaticText(self.panel, label='Pronto.')
         self.status_field.SetName('Status do aplicativo')
         layout.Add(self.status_field, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
@@ -341,8 +330,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self._build_comments()
         self._build_search()
         self._build_live_chat()
+        self._build_start_menu()
         self._configure_accelerators()
-        self.activities.SetSelection(0)
+        self.activities.SetSelection(self.start_menu_page)
         self.Bind(wx.EVT_HOTKEY, self._on_system_hotkey)
         self.Bind(wx.EVT_ACTIVATE, self._activation_changed)
         self.Bind(wx.EVT_ICONIZE, self._on_iconize)
@@ -350,8 +340,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.Bind(wx.EVT_CHAR_HOOK, self._plain_shortcuts)
         self.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE))
         self._refresh_session_controls()
-        self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai. F1 mostra os atalhos. F2 abre as Configurações.')
-        self.details_field.SetFocus()
+        # Nothing is spoken here: the focused list announces itself, and a status
+        # message would talk over it.
+        self.SetStatusText('Pronto.')
+        self.start_menu.SetFocus()
         
         from updater import can_self_update
         if can_self_update():
@@ -1202,7 +1194,14 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if action == 'toggle_page_controls': self.toggle_page_controls(); return
         if action.startswith('select_'):
             self._open_platform({'select_tiktok': 'TikTok', 'select_instagram': 'Instagram', 'select_youtube': 'YouTube', 'select_kwai': 'Kwai'}[action]); return
-        if action == 'open_selected_platform': self.open_network(); return
+        if action == 'open_selected_platform':
+            # On the start menu the highlighted item is what the user means, not
+            # the platform last marked in the Plataforma menu.
+            if wx.Window.FindFocus() is getattr(self, 'start_menu', None):
+                self._activate_start_menu_item()
+            else:
+                self.open_network()
+            return
         if action == 'open_link': self.open_link(); return
         if action == 'download_video': self.start_video_download(); return
         if action == 'download_audio': self.start_audio_download(); return
@@ -1359,13 +1358,19 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.status(f'Não foi possível registrar a leitura das novidades: {error}')
 
     def _refresh_session_controls(self):
-        opened = self.views.keys()
         name = self.network.GetStringSelection()
         self.platform_field.SetLabel(f'Plataforma ativa: {name}. Ctrl+1 abre TikTok; Ctrl+2 abre Instagram; Ctrl+3 abre YouTube; F10 menus.')
-        self.session_field.SetLabel(session_summary(opened))
+        self._refresh_start_menu()
 
     def _plain_shortcuts(self, event):
         if event.GetKeyCode() == wx.WXK_ESCAPE:
+            # With no platform open there is no feed or player to go back to:
+            # the start menu is the way out, or it would be lost for good.
+            if self.current() is None and self.activities.GetSelection() != self.start_menu_page:
+                if self.activities.GetSelection() == 2:
+                    self._set_search_loading(False)
+                self._show_start_menu()
+                return
             if self.activities.GetSelection() == 2:
                 self._set_search_loading(False)
                 self.home()
@@ -1373,7 +1378,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             elif self.activities.GetSelection() == 3:
                 self._close_live_chat(notify=True)
                 return
-            elif self.activities.GetSelection() != 0:
+            elif self.activities.GetSelection() not in (0, self.start_menu_page):
                 self.focus_controls()
                 return
         focused = wx.Window.FindFocus()
@@ -1417,6 +1422,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if focused is getattr(self, 'results_list', None) and event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
             self.open_result()
             return
+        # Same guarantee the results list has: Enter reaches the menu even if the
+        # panel's own navigation would take the key first.
+        if focused is getattr(self, 'start_menu', None) and event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
+            self._activate_start_menu_item()
+            return
         if (event.HasAnyModifiers() or isinstance(focused, wx.TextCtrl) and focused.IsEditable()
                 or focused is self.current()):
             event.Skip()
@@ -1435,6 +1445,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             (),
             (self.query_field, self.results_list, self.load_more_button, getattr(self, 'feed_button', None)),
             (self.live_chat_list, self.live_chat_details_field, getattr(self, 'close_live_chat_button', None)),
+            (getattr(self, 'start_menu', None),),
         )[self.activities.GetSelection()]
         
         # Filtra caso a aba ainda esteja sendo montada
@@ -1536,6 +1547,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             view.Show(platform == name)
         self.hint.Show(self.current() is None)
         self._restore_fields()
+        if self.current() is not None:
+            self._leave_start_menu()
         self._refresh_session_controls()
         self.panel.Layout()
         self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
@@ -1590,6 +1603,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.clients[name].navigate(url, after_load)
         self.current().Show()
         self._restore_fields()
+        self._leave_start_menu()
         self._refresh_session_controls()
         self.panel.Layout()
         self.status(f'{name} na janela do aplicativo. Use os controles ou F6 para acessar a página.')
