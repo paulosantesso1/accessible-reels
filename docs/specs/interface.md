@@ -208,8 +208,16 @@ acionado; descrição e autor são atualizados em silêncio.
 Pedido depois dos três blocos. Cada botão do Player diz, depois do nome, o
 atalho que faz a mesma coisa: "Pausar Alt+P", "Próximo vídeo Alt+Seta para
 baixo". É o atalho em uso, não o padrão, e muda junto com as Configurações.
-Voltar não tem atalho. Os links de descrição e autor e os controles de Volume e
-Progresso ficam como estão.
+Voltar não tem atalho. Volume e Progresso dizem os dois atalhos, o que diminui e
+o que aumenta: "Volume Alt+Shift+Seta para baixo e Alt+Shift+Seta para cima".
+Os links de descrição e autor ficam como estão.
+
+### Pesquisar
+
+Pedido depois dos três blocos. Um botão Pesquisar logo depois de Voltar abre a
+pesquisa que já existe (o mesmo que Alt+E), com o foco no campo, e diz
+"Pesquise aqui: digite o que procura e pressione Enter." O atalho continua sem
+essa fala, como sempre foi.
 
 ### Ocultar interface
 
