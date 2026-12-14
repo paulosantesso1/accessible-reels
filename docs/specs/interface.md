@@ -162,11 +162,12 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–14).
   "Salvar ou remover dos salvos".
 - O estado confirmado vale para o vídeo em que foi confirmado: ao trocar de
   vídeo, os três nomes voltam ao estado desconhecido.
-- Curtir não espera o primeiro clique: quando o vídeo chega, e quando o botão
-  recebe o foco, o aplicativo pergunta à página se o vídeo já está curtido
-  (leitura fora da fila de comandos, como a da posição). TikTok, Instagram e
-  YouTube respondem; se a página não mostrar o estado, o nome continua "Curtir
-  ou descurtir".
+- Os três botões não esperam o primeiro clique: quando o vídeo chega, e quando
+  um deles recebe o foco, o aplicativo pergunta à página se o vídeo está
+  curtido, salvo e pausado (uma leitura só, fora da fila de comandos, como a da
+  posição). Curtido: TikTok, Instagram e YouTube. Salvo: TikTok e Instagram.
+  Pausado: todas as redes. Se a página não mostrar o estado, o nome continua o
+  de estado desconhecido.
 - Se a rede mudar o estado sozinha, o nome pode ficar desatualizado até a próxima
   ação ou até F5.
 
