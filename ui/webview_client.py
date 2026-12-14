@@ -38,6 +38,14 @@ MAX_AUTOMATIC_REARMS = 2
 # A load error saying the navigation was "aborted" only means that another
 # navigation replaced it. It is a failure only if no page loads afterwards.
 ABORT_GRACE_MS = 4000
+# Instagram answers an unknown route with a 404 page titled "Page não está
+# disponível" / "Page isn't available". Right after a login the site itself can
+# redirect there; the app then returns to the Reels instead of leaving the user
+# on a page without video.
+INSTAGRAM_UNAVAILABLE_SCRIPT = (
+    "/(n[\u00e3a]o est[\u00e1a] dispon[\u00edi]vel|isn['\u2019]t available|is not available"
+    "|no est[\u00e1a] disponible)/i.test(document.title || '') && !document.querySelector('video')"
+)
 
 
 def belongs_to_platform(url, platform):
@@ -114,6 +122,8 @@ class WebViewClient:
         self._last_after_load = None
         self._rearms = 0
         self._abort_watch = None
+        self._unavailable_recovered = False
+        self.on_notice = None
         view.Bind(wx.PyEventBinder(html2.wxEVT_WEBVIEW_CREATED, 1), self._created)
         view.Bind(html2.EVT_WEBVIEW_NAVIGATING, self._navigating)
         view.Bind(html2.EVT_WEBVIEW_LOADED, self._loaded)
@@ -200,6 +210,28 @@ class WebViewClient:
                     self.platform, action)
         return True
 
+    def _check_unavailable_page(self, generation):
+        """Leave an Instagram 404 page that the site, not the user, navigated to."""
+        current_url = self.view.GetCurrentURL()
+        if (self.platform != 'Instagram' or self._unavailable_recovered
+                or same_page_target(current_url, self.target_url)):
+            return
+
+        def checked(value, error):
+            if (value is not True or error or not self.alive or generation != self.generation
+                    or self._unavailable_recovered):
+                return
+            self._unavailable_recovered = True
+            logger.warning('Instagram unavailable page after a site navigation: current=%s target=%s',
+                           self.view.GetCurrentURL(), self.target_url)
+            self.navigate(PLATFORM_URLS[self.platform])
+            # navigate() resets the guard for user navigations; keep it for this recovery.
+            self._unavailable_recovered = True
+            if self.on_notice:
+                self.on_notice('O Instagram abriu uma página indisponível. Voltando aos Reels...')
+
+        webview_native.evaluate(self.view, INSTAGRAM_UNAVAILABLE_SCRIPT, checked)
+
     def _stop_abort_watch(self):
         if self._abort_watch:
             self._abort_watch.Stop()
@@ -211,6 +243,7 @@ class WebViewClient:
         if not self.alive or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
             return
         generation = self.generation
+        self._check_unavailable_page(generation)
         def checked(value, error):
             if not self.alive or generation != self.generation:
                 return
@@ -339,6 +372,7 @@ class WebViewClient:
         self._retry_attempted = False
         self._last_after_load = None
         self._rearms = 0
+        self._unavailable_recovered = False
         self._stop_abort_watch()
         self.view.LoadURL(url)
 

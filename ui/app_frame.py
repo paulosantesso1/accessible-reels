@@ -1569,6 +1569,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.platform_data[name] = {}
             client = WebViewClient(view, name, lambda n=name: self.loaded(n), lambda message, n=name: self._platform_error(n, message))
             client.on_live_chat = self._on_live_chat_incoming
+            client.on_notice = lambda message, n=name: self.status(message) if n == self._active_name else None
             if url:
                 client.target_url = url
                 client.after_load = after_load
