@@ -54,6 +54,8 @@ Cada bloco é implementado, testado e commitado antes do seguinte, nesta ordem.
 - Enter numa rede faz exatamente o que Ctrl+1 a Ctrl+4 fazem hoje: abre ou mostra
   a rede, e o painel esquerdo passa para o Player. O login continua sendo feito
   na página, com F6.
+- Com o foco na lista, o atalho de "abrir a plataforma selecionada" (Ctrl+Enter)
+  faz o mesmo que Enter no item destacado. Fora da lista, continua como hoje.
 - Os outros itens acionam as ações existentes: `open_link`, `open_settings`,
   `show_help`, `exit`.
 - Abaixo da lista há um texto curto e relível com a dica de F1 e F2. Ele não é
@@ -65,11 +67,23 @@ Cada bloco é implementado, testado e commitado antes do seguinte, nesta ordem.
   abrir TikTok...". Só o anúncio de foco da lista é ouvido.
 - A linha fixa "Plataformas abertas nesta sessão" (`self.session_field`) sai da
   tela. A linha "Plataforma ativa" continua.
+- Sem nenhuma rede aberta, Esc em outra tela (por exemplo, a Pesquisa) volta ao
+  menu inicial, com o foco na lista e no item em que a pessoa estava, sem fala.
+  Com uma rede aberta, o Esc faz o mesmo de hoje.
+
+### Exceção conhecida
+
+O aviso "Versão X disponível...", falado cerca de 2 segundos depois da abertura
+no aplicativo instalado com atualização pendente, fica como está por decisão do
+mantenedor. É a única fala de status aceita na abertura.
 
 ### Critérios de aceite
 
 - [ ] Ao abrir o aplicativo, o foco está na lista "Menu inicial", no primeiro item.
-- [ ] Nenhuma mensagem de status é falada na abertura.
+- [ ] Nenhuma mensagem de status é falada na abertura, fora o aviso de
+      atualização pendente.
+- [ ] Ctrl+Enter sobre um item do menu abre esse item.
+- [ ] Sem rede aberta, Esc na Pesquisa volta ao menu inicial e mantém o item.
 - [ ] Os oito itens aparecem na ordem acima.
 - [ ] Enter em cada rede produz o mesmo resultado que o atalho correspondente.
 - [ ] O estado do item muda para "aberto" depois que a rede é aberta.
