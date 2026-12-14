@@ -10,6 +10,7 @@ import wx.adv
 
 from app_logging import get_logger
 from ui.shortcuts import SEEK_SECONDS, display_shortcut
+from ui.sounds import popup_menu_sound
 from ui.webview_client import is_tiktok_live_url
 
 logger = get_logger()
@@ -360,6 +361,7 @@ class PlayerPanelMixin:
         # Run the action only after the menu is gone: it may move the focus.
         chosen = self.GetPopupMenuSelectionFromUser(menu, position)
         menu.Destroy()
+        popup_menu_sound(self, chosen in actions)
         if chosen in actions:
             self._invoke_shortcut(actions[chosen])
 
