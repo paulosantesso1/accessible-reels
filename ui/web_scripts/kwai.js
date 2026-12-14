@@ -206,7 +206,11 @@
             return list.map((comment, index) => ({
                 id: String(comment.commentId || `kwai-comment-${index + 1}`),
                 author: clean(decodeEntities(comment.userName)),
-                text: clean(decodeEntities(comment.content))
+                text: clean(decodeEntities(comment.content)),
+                // Date and likes, if the list carries them. The field names were not
+                // checked on the site, which returns an empty list today.
+                time: comment.timestamp ?? comment.createTime ?? comment.time ?? '',
+                likes: comment.likedCount ?? comment.likeCount ?? comment.likeCnt ?? ''
             }));
         }
         return [...slide.querySelectorAll('.content-comment .comment-list')].map((row, index) => ({
@@ -252,10 +256,15 @@
                 'hoje eles só aparecem no aplicativo do Kwai no celular.');
         }
         return {
-            comments: [...comments.values()].map((comment) => ({
-                id: comment.id,
-                text: comment.author ? `${comment.author}: ${comment.text}` : comment.text
-            }))
+            comments: [...comments.values()].map((comment) => {
+                const row = {
+                    id: comment.id,
+                    text: comment.author ? `${comment.author}: ${comment.text}` : comment.text
+                };
+                if (comment.time !== undefined && comment.time !== '') row.time = comment.time;
+                if (comment.likes !== undefined && comment.likes !== '') row.likes = comment.likes;
+                return row;
+            })
         };
     }
 

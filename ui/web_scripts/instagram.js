@@ -338,6 +338,23 @@
     }
     return dialog;
   }
+  // When and how liked, as the row shows it. The app only compares them to
+  // order the list, and leaves out what the page did not show.
+  function commentExtras(row, time, text) {
+    const extras = {};
+    const when = time?.getAttribute("datetime") || clean(time?.innerText || "");
+    // The counter is an element of its own after the text. Reading the whole
+    // row would take "1000 likes" written inside a comment for its like count.
+    let likes = "";
+    for (const element of row.querySelectorAll("*")) {
+      if (element.childElementCount) continue;
+      const match = clean(element.innerText || "").match(/^(\d[\d.,]*\s*(?:mil|mi|k|m)?)\s*(?:curtidas?|likes?)$/i);
+      if (match) likes = match[1];
+    }
+    if (when) extras.time = when;
+    if (likes) extras.likes = likes.trim();
+    return extras;
+  }
   function commentRows(dialog) {
     if (!dialog) return [];
     const rows = [];
@@ -353,7 +370,7 @@
         seenTexts.add(text);
         const id = row.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${rows.length + 1}`;
         row.setAttribute("data-accessible-reels-comment-id", id);
-        rows.push({id, text});
+        rows.push({id, text, ...commentExtras(row, time, text)});
       }
     }
     if (rows.length < 2) {
@@ -365,7 +382,7 @@
           seenTexts.add(text);
           const id = item.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${rows.length + 1}`;
           item.setAttribute("data-accessible-reels-comment-id", id);
-          rows.push({id, text});
+          rows.push({id, text, ...commentExtras(item, item.querySelector("time"), text)});
         }
       }
     }

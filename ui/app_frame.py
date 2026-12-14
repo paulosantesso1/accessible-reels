@@ -19,6 +19,8 @@ from app_logging import get_logger, log_directory
 from webview_runtime import backend_version
 from ui.webview_focus import EmbeddedFocusMixin
 from ui.download_controls import DownloadControlsMixin
+from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVAILABLE, comment_time_text,
+                                order_has_data, sort_comments)
 from ui.player_panel import PlayerPanelMixin, apply_player_result
 from ui.start_menu import StartMenuMixin
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
@@ -184,9 +186,18 @@ def comment_list_label(index, count, text):
     return f'Comentário {index} de {count}: {compact or "Sem texto disponível."}'
 
 
-def comment_details_text(index, count, text):
+def comment_details_text(index, count, text, time=None, likes=None):
     """Expose the full selected comment in its own read-only field."""
-    return f'Comentário {index} de {count}\n\n{str(text or "").strip() or "Sem texto disponível."}'
+    details = f'Comentário {index} de {count}\n\n{str(text or "").strip() or "Sem texto disponível."}'
+    # Only what the network showed: no line is better than a made-up value.
+    extras = []
+    when = comment_time_text(time)
+    if when:
+        extras.append(f'Publicado: {when}')
+    shown_likes = ' '.join(str(likes).split()) if likes is not None and not isinstance(likes, bool) else ''
+    if shown_likes:
+        extras.append(f'Curtidas: {shown_likes}')
+    return details + ('\n\n' + '\n'.join(extras) if extras else '')
 
 
 # wxPython exposes these event types without their binders.
@@ -866,6 +877,16 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         shortcuts = getattr(self, 'shortcuts', None)
         reply_key = action_shortcut('return_results', shortcuts)
         write_key = action_shortcut('write_comment', shortcuts)
+        # Before the list in the Tab order, and before the list's own label: a
+        # native control takes its name from the text created right before it.
+        sizer.Add(wx.StaticText(page, label='Ordenar comentários:'), 0, wx.LEFT | wx.TOP, 5)
+        self.comment_order_choice = wx.Choice(page, choices=[label for label, _key in COMMENT_ORDERS])
+        self.comment_order_choice.SetName('Ordenar comentários')
+        self.comment_order_choice.SetSelection(0)
+        self.comment_order_choice.Bind(wx.EVT_CHOICE, self._comment_order_changed)
+        self.comment_order_choice.Bind(wx.EVT_KEY_DOWN, self._keep_tab_in_app)
+        sizer.Add(self.comment_order_choice, 0, wx.EXPAND | wx.ALL, 5)
+        self._comment_order = COMMENT_ORDERS[0][1]
         sizer.Add(wx.StaticText(page, label=f'Comentários do vídeo atual ({reply_key} sobre um comentário responde a ele):'),
                   0, wx.ALL, 5)
         self.comments_list = wx.ListBox(page, style=wx.LB_SINGLE)
@@ -906,10 +927,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         comments = data.get('comments', [])
         selected = self._selected_comment()
         selected_id = selected.get('id') if selected else None
-        self._comment_items = tuple(
-            comment if isinstance(comment, dict) else {'id': str(index), 'text': str(comment)}
-            for index, comment in enumerate(comments, start=1)
-        )
+        self._comment_items = tuple(sort_comments(
+            (comment if isinstance(comment, dict) else {'id': str(index), 'text': str(comment)}
+             for index, comment in enumerate(comments, start=1)),
+            getattr(self, '_comment_order', 'network'),
+        ))
         self.comments_list.Set([
             comment_list_label(index, len(self._comment_items), item.get('text', ''))
             for index, item in enumerate(self._comment_items, start=1)
@@ -920,6 +942,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if target and not any(item.get('id') == target['id'] and item.get('text') == target['text']
                               for item in self._comment_items):
             self._set_reply_target(None)
+        elif target:
+            # Reordering moved it: the field's name must tell its number of now.
+            position = next(index for index, item in enumerate(self._comment_items, start=1)
+                            if item.get('id') == target['id'] and item.get('text') == target['text'])
+            if position != target.get('index'):
+                self._set_reply_target({**target, 'index': position})
         focus_text = data.pop('focus_comment_text', None)
         if focus_text and self._comment_items:
             clean_posted = focus_text.strip().lower()
@@ -938,6 +966,22 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._show_selected_comment()
         if focus_text and self._comment_items:
             self.comments_list.SetFocus()
+
+    def _comment_order_changed(self, event=None):
+        """Reorder the comments already loaded and say, once, what happened."""
+        index = self.comment_order_choice.GetSelection()
+        if not 0 <= index < len(COMMENT_ORDERS):
+            return
+        order = COMMENT_ORDERS[index][1]
+        self._comment_order = order
+        # The selected comment is kept by _render_comments, wherever it moved to.
+        self._render_comments()
+        if not self._comment_items:
+            self.status('Nenhum comentário carregado para ordenar.')
+        elif order_has_data(self._comment_items, order):
+            self.status(ORDER_ANNOUNCEMENTS[order])
+        else:
+            self.status(ORDER_UNAVAILABLE[order])
 
     def _selected_comment(self):
         index = self.comments_list.GetSelection()
@@ -958,7 +1002,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         index = self.comments_list.GetSelection() + 1
         count = len(self._comment_items)
         text = item.get('text', '')
-        self.comment_details_field.ChangeValue(comment_details_text(index, count, text))
+        self.comment_details_field.ChangeValue(
+            comment_details_text(index, count, text, item.get('time'), item.get('likes')))
         self.comment_details_field.SetName(f'Detalhes do comentário {index} de {count}, somente leitura')
 
     def _set_reply_target(self, target):
@@ -1441,8 +1486,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         controls[(index + offset) % len(controls)].SetFocus()
 
     def _comment_focus_controls(self):
-        controls = (self.comments_list, self.comment_details_field, getattr(self, 'reply_button', None),
-                    getattr(self, 'comment_entry', None), getattr(self, 'publish_button', None))
+        controls = (getattr(self, 'comment_order_choice', None), self.comments_list, self.comment_details_field,
+                    getattr(self, 'reply_button', None), getattr(self, 'comment_entry', None),
+                    getattr(self, 'publish_button', None))
         return tuple(control for control in controls if control is not None)
 
     def _cycle_comment_focus(self, source, backwards=False):
@@ -2145,6 +2191,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.activities.SetSelection(1)
             self.current().SetCanFocus(False)
             message = f"{len(data.get('comments', []))} comentários carregados."
+            # An order chosen earlier still applies: say so, or say it could not.
+            order = getattr(self, '_comment_order', 'network')
+            if order in ORDER_UNAVAILABLE and getattr(self, '_comment_items', None):
+                message += ' ' + (ORDER_ANNOUNCEMENTS[order] if order_has_data(self._comment_items, order)
+                                  else ORDER_UNAVAILABLE[order])
             focus_text = data.pop('focus_comment_text', None)
             if focus_entry:
                 self.comment_entry.SetFocus()

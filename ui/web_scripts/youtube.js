@@ -646,7 +646,14 @@
                                 item.setAttribute("data-accessible-reels-comment-id", id);
                             }
                             if (!accumulated.has(id) && ![...accumulated.values()].some(c => c.text === cleanT)) {
-                                accumulated.set(id, {id: id, text: cleanT});
+                                const row = {id: id, text: cleanT};
+                                // When and how liked, as shown beside the comment. The app only
+                                // compares them to order the list.
+                                const time = (item.querySelector('#published-time-text')?.innerText || '').replace(/\s+/g, ' ').trim();
+                                const likes = (item.querySelector('#vote-count-middle')?.innerText || '').replace(/\s+/g, ' ').trim();
+                                if (time) row.time = time;
+                                if (likes) row.likes = likes;
+                                accumulated.set(id, row);
                             }
                         }
                     }

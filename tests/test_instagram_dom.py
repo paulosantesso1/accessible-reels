@@ -356,6 +356,21 @@ def test_instagram_five_percent_survives_reel_change_and_site_reset(page):
     assert page.evaluate("window.igStorage.accessibleReelsInstagramVolume") == 0.05
 
 
+def test_instagram_comments_carry_the_time_and_likes_the_page_shows(page):
+    page.evaluate('''() => {
+      const [first, second] = document.querySelectorAll('[role=dialog] > div');
+      first.querySelector('time').setAttribute('datetime', '2026-12-13T12:00:00.000Z');
+      first.insertAdjacentHTML('beforeend', '<span>1.234 curtidas</span><span>Responder</span>');
+      second.querySelector('span').textContent = 'quero 1000 likes neste comentário';
+    }''')
+    comments = command(page, "comments")["comments"]
+    assert (comments[0]["time"], comments[0]["likes"]) == ('2026-12-13T12:00:00.000Z', '1.234')
+    # Without the machine date, the text the row shows is what there is.
+    assert comments[1]["time"] == '2 h'
+    # A number written by the author is not the comment's like count.
+    assert "likes" not in comments[1]
+
+
 def test_instagram_comments_and_explicit_post(page):
     result = command(page, "comments")
     assert result["ok"] is True

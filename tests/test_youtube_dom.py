@@ -330,6 +330,25 @@ def post(page, text):
     return page.evaluate("text => window.ytCommand('post_comment', {text})", text)
 
 
+def test_youtube_comments_carry_the_time_and_likes_the_page_shows(page):
+    install_youtube_comments(page)
+    page.evaluate('''() => {
+      const add = html => {
+        const thread = document.createElement('ytd-comment-thread-renderer');
+        thread.innerHTML = html;
+        document.getElementById('yt-threads').append(thread);
+      };
+      add(`<a id="author-text">@ana</a><span id="published-time-text"><a> há 2 dias (editado) </a></span>
+           <span id="content-text">Primeiro</span><span id="vote-count-middle"> 1,2 mil </span>`);
+      add('<a id="author-text">@bia</a><span id="content-text">Segundo</span><span id="vote-count-middle"></span>');
+    }''')
+    result = command(page, 'comments')
+    assert result['ok'] is True
+    first, second = result['comments']
+    assert first == {'id': first['id'], 'text': '@ana: Primeiro', 'time': 'há 2 dias (editado)', 'likes': '1,2 mil'}
+    assert second == {'id': second['id'], 'text': '@bia: Segundo'}
+
+
 def test_youtube_comment_is_typed_by_the_application_and_confirmed(page):
     install_youtube_comments(page)
     assert post(page, "Comentário novo") == {"ok": True}

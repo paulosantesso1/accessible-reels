@@ -1353,6 +1353,21 @@ def test_tiktok_lists_each_comment_once_with_its_author(page):
     assert len({item['id'] for item in comments}) == 2
 
 
+def test_tiktok_comments_carry_the_time_and_likes_the_page_shows(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    # Only the first comment shows a like count; the second keeps just its time.
+    page.evaluate('''() => {
+      const first = document.querySelector('[data-author="ana"] [class*=PCommentSubContent]');
+      first.insertAdjacentHTML('beforeend', '<span data-e2e="comment-like-count">1,2 mil</span>');
+      document.querySelector('[data-author="bia"] [data-e2e=comment-time-1]').textContent = '3-15';
+    }''')
+    install_embedded_tiktok(page)
+    comments = page.evaluate("command('comments')")['comments']
+    assert (comments[0]['time'], comments[0]['likes']) == ('2d', '1,2 mil')
+    assert comments[1]['time'] == '3-15'
+    assert 'likes' not in comments[1]
+
+
 @pytest.mark.parametrize('index, author', [(0, 'ana'), (1, 'bia')])
 def test_tiktok_reply_uses_the_responder_of_the_chosen_comment(page, index, author):
     page.set_content(TIKTOK_REAL_COMMENTS_PAGE)

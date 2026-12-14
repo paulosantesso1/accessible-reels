@@ -1472,7 +1472,14 @@
         id = `accessible-reels-comment-${++nextCommentId}`;
         item.setAttribute("data-accessible-reels-comment-id", id);
       }
-      return {id, text};
+      const row = {id, text};
+      // When and how liked, as shown beside the comment. The app only compares
+      // them to order the list, and leaves out what the page did not show.
+      const time = normalizedText(item.querySelector("[data-e2e^='comment-time']")?.innerText);
+      const likes = normalizedText(item.querySelector("[data-e2e*='comment-like-count']")?.innerText);
+      if (time) row.time = time;
+      if (likes) row.likes = likes;
+      return row;
     }).filter(Boolean);
   }
   function commentScrollContainer() {

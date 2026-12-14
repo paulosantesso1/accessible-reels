@@ -387,6 +387,21 @@ def test_comments_open_the_drawer_and_reach_the_app(browser):
         page.close()
 
 
+def test_comments_carry_the_time_and_likes_when_the_list_has_them(browser):
+    page = open_comments_page(browser, 2, [
+        {'commentId': '11', 'userName': 'Bia', 'content': 'Amei', 'timestamp': 1797249600000, 'likedCount': 0},
+        {'commentId': '12', 'userName': 'Caio', 'content': 'Boa'},
+    ])
+    try:
+        comments = command(page, 'comments')['comments']
+        assert comments == [
+            {'id': '11', 'text': 'Bia: Amei', 'time': 1797249600000, 'likes': 0},
+            {'id': '12', 'text': 'Caio: Boa'},
+        ]
+    finally:
+        page.close()
+
+
 def test_comments_the_site_hides_point_to_the_app(browser):
     page = open_comments_page(browser, 506, [])
     try:
