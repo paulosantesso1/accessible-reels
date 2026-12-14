@@ -70,8 +70,16 @@
   globalThis.__accessiblePosition = () => {
     const video = globalThis.__accessibleActiveVideo?.();
     if (!video) return null;
-    return {position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : null,
-            paused: video.paused, volume: video.muted ? 0 : video.volume};
+    const state = {position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : null,
+                   paused: video.paused, volume: video.muted ? 0 : video.volume};
+    // Whether the video is liked, when the page shows it: the Player's button
+    // is then named Curtir or Descurtir instead of both.
+    try {
+      const liked = globalThis.__accessibleLikeState?.();
+      if (typeof liked === 'boolean') state.liked = liked;
+    } catch (_error) {
+    }
+    return state;
   };
   globalThis.__accessibleSetActive = active => {
     globalThis.__accessibleNetworkActive = Boolean(active);

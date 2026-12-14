@@ -911,6 +911,13 @@
 
     // The Player reads the position of this video outside the command queue.
     globalThis.__accessibleActiveVideo = activeVideo;
+    globalThis.__accessibleLikeState = () => {
+        const video = activeVideo();
+        const container = video && (video.closest('ytd-reel-video-renderer') || video.parentElement);
+        // Only the pressed state counts: without it the page did not say.
+        const pressed = container?.querySelector('#like-button button[aria-pressed]')?.getAttribute('aria-pressed');
+        return pressed === 'true' ? true : pressed === 'false' ? false : null;
+    };
     transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         execute(message.action, message.argument)
             .then(result => sendResponse({ok: true, ...result}))

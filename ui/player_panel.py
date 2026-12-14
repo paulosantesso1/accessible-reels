@@ -9,7 +9,7 @@ import wx.adv
 from wx.lib.wordwrap import wordwrap
 
 from app_logging import get_logger
-from ui.shortcuts import SEEK_SECONDS
+from ui.shortcuts import SEEK_SECONDS, display_shortcut
 
 logger = get_logger()
 
@@ -98,6 +98,8 @@ def apply_player_result(data, action, result):
         data['paused'] = result['paused']
     if action == 'toggle_like' and isinstance(result.get('state'), bool):
         data['liked'] = result['state']
+    if action == 'position' and isinstance(result.get('liked'), bool):
+        data['liked'] = result['liked']
     if action == 'toggle_favorite' and isinstance(result.get('state'), bool):
         data['favorited'] = result['state']
     if isinstance(result.get('volume'), (int, float)) and action in ('volume_up', 'volume_down', 'position'):
@@ -190,6 +192,7 @@ class PlayerPanelMixin:
         self.favorite_button = button(box, toggle_label('favorited', None), 'toggle_favorite', actions)
         self.download_button = button(box, 'Baixar vídeo', 'download_video', actions)
         self.share_button = button(box, 'Compartilhar', 'copy_link', actions)
+        self.hide_interface_button = button(box, 'Ocultar interface', 'toggle_interface', actions)
         self.comments_button = button(box, 'Comentários', 'open_comments', actions)
         sizer.Add(actions, 0, wx.EXPAND | wx.ALL, 4)
 
@@ -337,6 +340,8 @@ class PlayerPanelMixin:
         self.player_focus_target = control
         if isinstance(control, wx.Slider):
             self._read_player_position()
+        elif control is self.like_button:
+            self._read_player_like()
 
     def _player_slider_blur(self, event):
         event.Skip()
@@ -372,6 +377,56 @@ class PlayerPanelMixin:
                 self._render_player()
             finally:
                 self._player_reading = False
+
+    def _read_player_like(self, name=None):
+        """Ask the page whether the video is liked, so the button says Curtir or Descurtir."""
+        name = name or self._active_name
+        data = self.platform_data.get(name)
+        client = self.clients.get(name)
+        if client is None or not isinstance(data, dict) or isinstance(data.get('liked'), bool):
+            return
+        # Outside the command queue, like the position: it must not hold a shortcut back.
+        client.read_position(lambda result, name=name: self._player_like_read(name, result))
+
+    def _player_like_read(self, name, result):
+        if self._closing_app or name not in self.platform_data or not isinstance(result, dict):
+            return
+        if isinstance(result.get('liked'), bool):
+            self.platform_data[name]['liked'] = result['liked']
+            if name == self._active_name:
+                self._render_player()
+
+    def _build_hidden_page(self):
+        """An empty page: nothing to walk through, only the shortcuts."""
+        page = wx.Panel(self.activities, style=wx.WANTS_CHARS)
+        page.SetName('Interface oculta')
+        self.activities.AddPage(page, 'Interface oculta')
+        self.hidden_page_panel = page
+        self.hidden_page = self.activities.GetPageCount() - 1
+        self._interface_return_page = 0
+
+    def toggle_interface(self, event=None):
+        """Hide every control of the panel, or bring back the page that was there."""
+        key = display_shortcut(self.shortcuts.get('toggle_interface', ''))
+        if self.activities.GetSelection() != self.hidden_page:
+            self._interface_return_page = self.activities.GetSelection()
+            self._interface_return_focus = wx.Window.FindFocus()
+            self.activities.SetSelection(self.hidden_page)
+            self.hidden_page_panel.SetFocus()
+            self.status(f'Interface oculta. {key} mostra de novo.' if key else 'Interface oculta.')
+            return
+        page = self._interface_return_page
+        self.activities.SetSelection(page)
+        target = getattr(self, '_interface_return_focus', None)
+        if page == 0 and target is self.hide_interface_button:
+            target.SetFocus()
+        elif page == 0:
+            (self.player_focus_target or self.description_link).SetFocus()
+        elif page == self.start_menu_page:
+            self.start_menu.SetFocus()
+        elif target and target.IsShownOnScreen() and target.IsEnabled():
+            target.SetFocus()
+        self.status('Interface visível.')
 
     def _reset_player_video(self, name):
         """Forget what was confirmed about a video that is being replaced."""

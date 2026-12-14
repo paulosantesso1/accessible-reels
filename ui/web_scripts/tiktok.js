@@ -2261,6 +2261,8 @@
 
   // The Player reads the position of this video outside the command queue.
   globalThis.__accessibleActiveVideo = activeVideo;
+  globalThis.__accessibleLikeState = () =>
+    readState(findNearVideo(LIKE_SELECTORS), /descurtir|unlike|remove like/i, /curtir|like/i);
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.type !== "accessible-reels-command") return false;
     execute(message.action, message.argument)

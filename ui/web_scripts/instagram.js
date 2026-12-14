@@ -950,6 +950,11 @@
   }
   // The Player reads the position of this video outside the command queue.
   globalThis.__accessibleActiveVideo = activeVideo;
+  globalThis.__accessibleLikeState = () => {
+    const video = activeVideo();
+    const button = video && buttonNamed(reelRoot(video), /^(curtir|descurtir|like|unlike)$/i);
+    return button ? /^(descurtir|unlike)$/i.test(label(button)) : null;
+  };
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type !== "accessible-reels-command" || message.platform !== "instagram") return false;
     enqueue(message.action, message.argument).then(result => sendResponse({ok: true, ...result}))

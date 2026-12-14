@@ -337,6 +337,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._build_search()
         self._build_live_chat()
         self._build_start_menu()
+        self._build_hidden_page()
         self._configure_accelerators()
         self.activities.SetSelection(self.start_menu_page)
         self.Bind(wx.EVT_HOTKEY, self._on_system_hotkey)
@@ -1215,6 +1216,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _invoke_shortcut(self, action):
         if action == 'show_help': self.show_keyboard_help(); return
         if action == 'toggle_page_controls': self.toggle_page_controls(); return
+        if action == 'toggle_interface': self.toggle_interface(); return
         if action.startswith('select_'):
             self._open_platform({'select_tiktok': 'TikTok', 'select_instagram': 'Instagram', 'select_youtube': 'YouTube', 'select_kwai': 'Kwai'}[action]); return
         if action == 'open_selected_platform':
@@ -1386,6 +1388,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._refresh_start_menu()
 
     def _plain_shortcuts(self, event):
+        if self.activities.GetSelection() == getattr(self, 'hidden_page', -1):
+            # The hidden interface comes back only through its shortcut. Tab and
+            # Esc stay here, or the focus would land on the page or on a control.
+            if event.GetKeyCode() in (wx.WXK_TAB, wx.WXK_ESCAPE) and not event.AltDown() and not event.ControlDown():
+                return
+            event.Skip()
+            return
         if event.GetKeyCode() == wx.WXK_ESCAPE:
             # With no platform open there is no feed or player to go back to:
             # the start menu is the way out, or it would be lost for good.
@@ -1471,6 +1480,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             (self.query_field, self.results_list, self.load_more_button, getattr(self, 'feed_button', None)),
             (self.live_chat_list, self.live_chat_details_field, getattr(self, 'close_live_chat_button', None)),
             (getattr(self, 'start_menu', None),),
+            (),
         )[self.activities.GetSelection()]
         
         # Filtra caso a aba ainda esteja sendo montada
@@ -2091,6 +2101,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if field in result:
                 data[field] = result[field]
         apply_player_result(data, action, result)
+        if 'author' in result or 'description' in result:
+            # The video is on screen now: ask whether it is already liked.
+            self._read_player_like(name)
         active = name == self._active_name
         if name == 'TikTok' and action == 'own_profile':
             if argument in LIBRARY_NAMES and result.get('profile_url'):

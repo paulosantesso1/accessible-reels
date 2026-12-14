@@ -151,7 +151,8 @@ def test_controls_come_in_the_order_of_the_spec(host):
     assert labels(host) == [
         'Voltar', 'Sem descrição disponível.', 'Não identificado',
         'Vídeo anterior', 'Pausar ou reproduzir', 'Próximo vídeo', 'Volume', 'Progresso',
-        'Curtir ou descurtir', 'Salvar ou remover dos salvos', 'Baixar vídeo', 'Compartilhar', 'Comentários',
+        'Curtir ou descurtir', 'Salvar ou remover dos salvos', 'Baixar vídeo', 'Compartilhar', 'Ocultar interface',
+        'Comentários',
     ]
     assert host.player_focus_target is host.description_link
     assert isinstance(host.description_link, wx.adv.HyperlinkCtrl)
@@ -309,7 +310,7 @@ def test_buttons_of_a_function_the_platform_lacks_are_hidden_there(host):
     host._render_player()
     assert not host.like_button.IsShown() and not host.favorite_button.IsShown()
     assert 'Curtir ou descurtir' not in labels(host)
-    assert labels(host)[-3:] == ['Baixar vídeo', 'Compartilhar', 'Comentários']
+    assert labels(host)[-4:] == ['Baixar vídeo', 'Compartilhar', 'Ocultar interface', 'Comentários']
     host._active_name = 'TikTok'
     host._render_player()
     assert host.like_button.IsShown() and host.favorite_button.IsShown()
@@ -366,8 +367,18 @@ def test_focusing_a_slider_reads_the_position_outside_the_command_queue(host):
 
 
 def test_focusing_a_button_reads_nothing(host):
-    host._player_focused(focus_event(host.like_button))
+    host._player_focused(focus_event(host.play_button))
     host.clients['TikTok'].read_position.assert_not_called()
+
+
+def test_the_like_button_asks_the_page_only_while_its_state_is_unknown(host):
+    host._player_focused(focus_event(host.like_button))
+    read = host.clients['TikTok'].read_position
+    read.assert_called_once()
+    read.call_args.args[0]({'position': 3, 'liked': True})
+    assert host.like_button.GetLabel() == 'Descurtir'
+    host._player_focused(focus_event(host.like_button))
+    read.assert_called_once()
 
 
 def test_a_failed_position_read_is_not_announced(host):
@@ -418,3 +429,14 @@ def test_video_change_stays_silent():
     MainFrame._result(frame, 'TikTok', 'next_video', None, {'ok': True, 'author': '@bia', 'description': 'd'})
     frame.status.assert_not_called()
     assert 'liked' not in frame.platform_data['TikTok']
+
+
+def test_a_like_the_page_shows_names_the_button_without_a_click():
+    data = {'link': 'a', 'player_link': 'a'}
+    apply_player_result(data, 'position', {'position': 1, 'liked': True})
+    assert toggle_label('liked', data['liked']) == 'Descurtir'
+    apply_player_result(data, 'position', {'position': 1, 'liked': False})
+    assert toggle_label('liked', data['liked']) == 'Curtir'
+    # A read that says nothing keeps what was known.
+    apply_player_result(data, 'position', {'position': 1})
+    assert data['liked'] is False

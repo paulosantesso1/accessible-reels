@@ -22,6 +22,7 @@ SHORTCUT_DEFINITIONS = (
     ShortcutDefinition("open_settings", "Abrir configurações", "F2"),
     ShortcutDefinition("refresh_info", "Atualizar informações", "F5"),
     ShortcutDefinition("toggle_page_controls", "Alternar entre aplicativo e página", "F6"),
+    ShortcutDefinition("toggle_interface", "Ocultar ou mostrar a interface", "Alt+O"),
     ShortcutDefinition("diagnostics", "Copiar diagnóstico", "Alt+F12"),
     ShortcutDefinition("select_tiktok", "Selecionar TikTok", "Ctrl+1"),
     ShortcutDefinition("select_instagram", "Selecionar Instagram", "Ctrl+2"),
