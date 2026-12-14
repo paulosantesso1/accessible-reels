@@ -91,9 +91,18 @@ Use a skill `/release`. Em resumo: `APP_VERSION` em `app_version.py`, uma seçã
 novidades se a versão atual não estiver lá) e a tag `vX.Y.Z`, que dispara
 `.github/workflows/release-windows.yml`.
 
-## No GitHub Actions
+## Agentes e skills
 
-Os workflows `claude.yml` e `claude-code-review.yml` rodam em Linux, onde o
-wxPython e o WebView2 não existem: a suíte não roda ali. Valide por leitura do
-código e deixe o workflow `CI` (Windows) confirmar. Diga isso no resumo do PR em
-vez de afirmar que os testes passaram.
+Tudo roda localmente, com o Claude Code de quem contribui; não há chave de API
+nem workflow do Claude no GitHub.
+
+| Nome | Tipo | Para quê |
+|---|---|---|
+| `code-reviewer` | subagente | Revisar um PR ou uma branch antes de mesclar |
+| `accessibility-reviewer` | subagente | Revisar mudanças de interface pela ótica do NVDA |
+| `platform-script-fixer` | subagente | Corrigir os scripts das redes quando o DOM muda |
+| `test-runner` | subagente | Rodar a suíte e resumir as falhas |
+| `/platform-regression` | skill | Roteiro para "parou de funcionar na rede X" |
+| `/release` | skill | Preparar uma versão |
+
+Antes de mesclar um PR, peça a revisão ao `code-reviewer`.
