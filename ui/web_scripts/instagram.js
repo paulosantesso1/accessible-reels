@@ -268,7 +268,7 @@
   function noVideoMessage() {
     return document.querySelector("input[type=password], a[href*='/accounts/login']")
       ? "Faça login no Instagram. Use F6 para ir à página."
-      : "Esta página do Instagram não tem vídeo. Use Ctrl+Home para ir aos Reels.";
+      : "Esta página do Instagram não tem vídeo. Use Ctrl+2 para ir aos Reels.";
   }
   function canonicalLink(value) {
     try {

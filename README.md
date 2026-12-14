@@ -6,7 +6,7 @@ Use **Alt+E**, digite o termo e pressione **Enter**. Os resultados aparecem numa
 lista nativa: **Seta para baixo** no campo de pesquisa leva à lista, sem precisar
 de Tab. Navegue com as setas e pressione **Enter** para abrir o selecionado
 na guia Player. **Ctrl+R** volta à lista, preservando a seleção e pausando a página;
-**Ctrl+Home** volta ao feed da plataforma. Essas opções também estão no menu Plataforma.
+O atalho da plataforma, pressionado de novo (**Ctrl+1** a **Ctrl+4**), volta ao feed dela. **Ctrl+Home** e **Ctrl+End** levam ao primeiro e ao último controle da tela. Essas opções também estão no menu Plataforma.
 Os resultados ficam guardados separadamente para cada plataforma durante a sessão.
 A coleta aguarda os cartões carregarem, e não disputa o comando inicial com a
 atualização automática dos detalhes do vídeo.

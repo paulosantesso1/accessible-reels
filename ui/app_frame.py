@@ -396,7 +396,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         platform.AppendSeparator()
         self._append_menu_item(platform, 'Abrir link...', self.open_link, key('open_link'))
         self._append_menu_item(platform, 'Voltar aos resultados da pesquisa', self.return_to_results, key('return_results'))
-        self._append_menu_item(platform, 'Voltar ao feed', self.home, key('home'))
+        # No key of its own: the platform's own shortcut, pressed again, does this.
+        self._append_menu_item(platform, 'Voltar ao feed', self.home)
         platform.AppendSeparator()
         self._append_menu_item(platform, 'Meus vídeos curtidos (TikTok)', lambda event: self.open_library('liked'), key('open_liked'))
         self._append_menu_item(platform, 'Meus vídeos favoritos (TikTok)', lambda event: self.open_library('favorites'), key('open_favorites'))
@@ -1234,8 +1235,53 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if action == 'open_liked': self.open_library('liked'); return
         if action == 'open_favorites': self.open_library('favorites'); return
         if action == 'return_results': self.return_to_results(); return
-        if action == 'home': self.home(); return
+        if action in ('focus_first', 'focus_last'): self.focus_interface_edge(action == 'focus_last'); return
         self.dispatch(MEDIA_ACTIONS.get(action, action))
+
+    def _feed_shortcut(self):
+        """The active platform's own key: pressed with it open, it reloads the feed."""
+        action = {'TikTok': 'select_tiktok', 'Instagram': 'select_instagram',
+                  'YouTube': 'select_youtube', 'Kwai': 'select_kwai'}.get(self._active_name, 'select_tiktok')
+        return action_shortcut(action, self.shortcuts)
+
+    def focus_interface_edge(self, last=False):
+        """Ctrl+Home and Ctrl+End as in a browser: the first or the last control of the screen.
+
+        Inside a text field they keep their usual meaning, start and end of the text.
+        """
+        focused = wx.Window.FindFocus()
+        if focused is not None and focused is self.current():
+            return
+        if isinstance(focused, wx.TextCtrl):
+            if last:
+                focused.SetInsertionPointEnd()
+            else:
+                focused.SetInsertionPoint(0)
+            focused.ShowPosition(focused.GetInsertionPoint())
+            return
+        page = self.activities.GetSelection()
+        if page == 0:
+            controls = self._player_controls()
+        elif page == 1:
+            controls = self._comment_focus_controls()
+        elif page == 2:
+            controls = (self.query_field, self.results_list, getattr(self, 'load_more_button', None),
+                        getattr(self, 'feed_button', None))
+        elif page == 3:
+            controls = (self.live_chat_list, self.live_chat_details_field,
+                        getattr(self, 'close_live_chat_button', None))
+        elif page == self.start_menu_page:
+            # One control only: the edge is the first or the last item of the list.
+            count = self.start_menu.GetCount()
+            if count:
+                self.start_menu.SetSelection(count - 1 if last else 0)
+            self.start_menu.SetFocus()
+            return
+        else:
+            return
+        controls = [c for c in controls if c is not None and c.IsShown() and c.IsEnabled()]
+        if controls:
+            controls[-1 if last else 0].SetFocus()
 
     def _on_system_hotkey(self, event):
         action = next((name for name, identifier in self._system_hotkey_ids.items()
@@ -1738,7 +1784,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         client = self.clients[self._active_name]
         if client.pending:
-            self.status('Aguarde o comando anterior ou use Ctrl+Home para voltar ao feed.')
+            self.status(f'Aguarde o comando anterior ou use {self._feed_shortcut()} para voltar ao feed.')
             return
         client.set_active(False)
         self._pending_page_focus = None
@@ -1746,7 +1792,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._restore_fields()
         self.activities.SetSelection(2)
         self.results_list.SetFocus()
-        self.status(f'{len(self._results)} resultados. Enter abre; Ctrl+Home volta ao feed.')
+        self.status(f'{len(self._results)} resultados. Enter abre; {self._feed_shortcut()} volta ao feed.')
 
     def reload(self, event=None):
         if self.current():
@@ -2477,7 +2523,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._reset_player_video(name)
         self.activities.SetSelection(0)
         self.focus_controls()
-        self.status('Abrindo vídeo. Ctrl+R volta aos resultados; Ctrl+Home volta ao feed.')
+        self.status(f'Abrindo vídeo. Ctrl+R volta aos resultados; {self._feed_shortcut()} volta ao feed.')
 
     def _closing(self, event):
         self._closing_app = True

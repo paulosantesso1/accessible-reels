@@ -83,7 +83,7 @@ def main():
             assert frame.activities.GetSelection() == 2
             assert frame.results_list.GetSelection() == 1
             assert wx.Window.FindFocus() is frame.results_list
-            menu('home')
+            frame.home()
             wx.CallLater(150, check(feed))
 
         def feed():

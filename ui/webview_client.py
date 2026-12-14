@@ -406,7 +406,7 @@ class WebViewClient:
     def execute(self, action, argument, callback):
         if self.alive and not self.active and belongs_to_platform(self.view.GetCurrentURL(), self.platform):
             # The list of results is on screen; no video is open yet.
-            callback({'ok':False, 'error':'Nenhum vídeo aberto. Abra um da lista com Enter ou use Ctrl+Home para o feed.'})
+            callback({'ok':False, 'error':'Nenhum vídeo aberto. Abra um da lista com Enter ou abra a rede de novo para voltar ao feed.'})
             return
         if not self.alive or not self.active or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
             callback({'ok':False, 'error':'Abra a rede selecionada e aguarde a página carregar.'})

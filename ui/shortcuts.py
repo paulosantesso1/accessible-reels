@@ -36,7 +36,8 @@ SHORTCUT_DEFINITIONS = (
     ShortcutDefinition("open_liked", "Abrir meus vídeos curtidos (TikTok)", "Alt+Shift+L"),
     ShortcutDefinition("open_favorites", "Abrir meus vídeos favoritos (TikTok)", "Alt+Shift+F"),
     ShortcutDefinition("return_results", "Voltar aos resultados (na lista de comentários: responder ao comentário selecionado)", "Ctrl+R"),
-    ShortcutDefinition("home", "Ir para o início", "Ctrl+Home"),
+    ShortcutDefinition("focus_first", "Ir para o início da interface", "Ctrl+Home"),
+    ShortcutDefinition("focus_last", "Ir para o final da interface", "Ctrl+End"),
     ShortcutDefinition("next_video", "Próximo vídeo", "Alt+Down"),
     ShortcutDefinition("previous_video", "Vídeo anterior", "Alt+Up"),
     ShortcutDefinition("toggle_playback", "Reproduzir ou pausar", "Alt+P"),
@@ -80,7 +81,7 @@ SEEK_SECONDS = {"seek_back_15": -15, "seek_forward_15": 15,
 
 _KEY_NAMES = {
     "UP": wx.WXK_UP, "DOWN": wx.WXK_DOWN, "LEFT": wx.WXK_LEFT,
-    "RIGHT": wx.WXK_RIGHT, "HOME": wx.WXK_HOME, "ENTER": wx.WXK_RETURN,
+    "RIGHT": wx.WXK_RIGHT, "HOME": wx.WXK_HOME, "END": wx.WXK_END, "ENTER": wx.WXK_RETURN,
     "COMMA": ord(","), "PERIOD": ord("."),
     "MEDIANEXT": wx.WXK_MEDIA_NEXT_TRACK, "MEDIAPREVIOUS": wx.WXK_MEDIA_PREV_TRACK,
     "MEDIAPLAYPAUSE": wx.WXK_MEDIA_PLAY_PAUSE,
@@ -152,7 +153,7 @@ def shortcut_to_windows(value: str) -> tuple[int, int]:
     modifiers = (0x0002 if "Ctrl" in parts else 0) | (0x0001 if "Alt" in parts else 0) | (0x0004 if "Shift" in parts else 0)
     key_name = parts[-1]
     special = {"Left": 0x25, "Up": 0x26, "Right": 0x27, "Down": 0x28,
-               "Home": 0x24, "Enter": 0x0D, "Comma": 0xBC, "Period": 0xBE,
+               "Home": 0x24, "End": 0x23, "Enter": 0x0D, "Comma": 0xBC, "Period": 0xBE,
                "Medianext": 0xB0, "Mediaprevious": 0xB1, "Mediaplaypause": 0xB3}
     if key_name in special:
         key = special[key_name]

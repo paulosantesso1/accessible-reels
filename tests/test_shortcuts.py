@@ -329,3 +329,12 @@ def test_audio_download_has_its_own_shortcut_and_command():
     frame.start_audio_download = Mock()
     MainFrame._invoke_shortcut(frame, 'download_audio')
     frame.start_audio_download.assert_called_once_with()
+
+
+def test_ctrl_home_and_end_go_to_the_edges_of_the_interface():
+    from ui.shortcuts import DEFAULT_SHORTCUTS, shortcut_to_windows, shortcut_to_wx
+    assert (DEFAULT_SHORTCUTS['focus_first'], DEFAULT_SHORTCUTS['focus_last']) == ('Ctrl+Home', 'Ctrl+End')
+    # The feed is reached by the platform's own key again, so it has none of its own.
+    assert 'home' not in DEFAULT_SHORTCUTS
+    assert shortcut_to_wx('Ctrl+End') == (wx.ACCEL_CTRL, wx.WXK_END)
+    assert shortcut_to_windows('Ctrl+End')[1] == 0x23

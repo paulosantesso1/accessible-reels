@@ -434,7 +434,7 @@ def test_instagram_page_without_video_only_asks_to_log_in_when_logged_out(page, 
     assert result["ok"] is False
     assert ("login" in result["error"]) is needs_login
     assert "navegador" not in result["error"]
-    assert ("F6" if needs_login else "Ctrl+Home") in result["error"]
+    assert ("F6" if needs_login else "Ctrl+2") in result["error"]
 
 
 def test_instagram_comment_is_typed_by_the_application_and_confirmed(page):
