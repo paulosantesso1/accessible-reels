@@ -60,7 +60,8 @@ def announce(platform_action, result, active='Kwai'):
     """Feed a page answer to the app and return what it announced."""
     frame = SimpleNamespace(platform_data={'Kwai': {}}, _active_name=active, _restore_fields=Mock(),
                             status=Mock(), dispatch=Mock(), _copy_link=Mock(),
-                            _cancel_library=Mock(), _platform_error=Mock(), publish_button=Mock())
+                            _cancel_library=Mock(), _platform_error=Mock(), publish_button=Mock(),
+                            _read_player_states=Mock())
     MainFrame._result(frame, 'Kwai', platform_action, None, result)
     return frame
 

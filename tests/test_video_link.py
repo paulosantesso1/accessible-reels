@@ -99,7 +99,8 @@ def test_first_loaded_video_refreshes_its_details_automatically(platform):
 @pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube', 'Kwai'])
 def test_automatic_detail_refresh_does_not_announce_author_or_description(platform):
     frame = SimpleNamespace(platform_data={platform: {}}, _active_name=platform,
-                            comment_input=Mock(), _restore_fields=Mock(), status=Mock())
+                            comment_input=Mock(), _restore_fields=Mock(), status=Mock(),
+                            _read_player_states=Mock(), _live_chat_hint=Mock(return_value=''))
     MainFrame._result(frame, platform, 'refresh_info', None,
                       {'ok': True, 'author': '@ana', 'description': 'Descrição automática.'})
     frame.status.assert_not_called()
@@ -109,7 +110,8 @@ def test_automatic_detail_refresh_does_not_announce_author_or_description(platfo
 @pytest.mark.parametrize('action', ['next_video', 'previous_video'])
 def test_video_navigation_does_not_announce_automatic_details(platform, action):
     frame = SimpleNamespace(platform_data={platform: {}}, _active_name=platform,
-                            comment_input=Mock(), _restore_fields=Mock(), status=Mock())
+                            comment_input=Mock(), _restore_fields=Mock(), status=Mock(),
+                            _read_player_states=Mock(), _live_chat_hint=Mock(return_value=''))
     MainFrame._result(frame, platform, action, None,
                       {'ok': True, 'author': '@ana', 'description': 'Descrição automática.'})
     frame.status.assert_not_called()
