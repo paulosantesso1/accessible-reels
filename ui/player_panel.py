@@ -40,6 +40,12 @@ def toggle_label(kind, state):
     return TOGGLE_LABELS[kind][state if isinstance(state, bool) else None]
 
 
+def label_with_shortcut(label, action, shortcuts):
+    """A button's name followed by the key that runs the same action, as in 'Pausar Alt+P'."""
+    key = (shortcuts or {}).get(action)
+    return f'{label} {display_shortcut(key)}' if key else label
+
+
 def one_line(text, fallback):
     return ' '.join(str(text or '').split()) or fallback
 
@@ -139,6 +145,8 @@ class PlayerPanelMixin:
         sizer = wx.BoxSizer(wx.VERTICAL)
         self._player_actions = {}
         self._player_order = []
+        # Each button's name without its shortcut, which is added when shown.
+        self._player_names = {}
 
         def add(control, action, parent_sizer, flags=wx.EXPAND | wx.ALL):
             self._player_actions[control] = action
@@ -149,6 +157,7 @@ class PlayerPanelMixin:
 
         def button(parent, label, action, parent_sizer):
             control = wx.Button(parent, label=label)
+            self._player_names[control] = label
             control.Bind(wx.EVT_BUTTON, lambda event, c=control: self._player_invoke(c))
             return add(control, action, parent_sizer)
 
@@ -261,9 +270,13 @@ class PlayerPanelMixin:
         self._set_player_text(self.description_link,
                               LOADING_TEXT if loading else description_text(data.get('description')))
         self._set_player_text(self.author_link, author_text(data.get('author')))
-        self._set_player_label(self.play_button, toggle_label('paused', data.get('paused')))
-        self._set_player_label(self.like_button, toggle_label('liked', data.get('liked')))
-        self._set_player_label(self.favorite_button, toggle_label('favorited', data.get('favorited')))
+        self._player_names[self.play_button] = toggle_label('paused', data.get('paused'))
+        self._player_names[self.like_button] = toggle_label('liked', data.get('liked'))
+        self._player_names[self.favorite_button] = toggle_label('favorited', data.get('favorited'))
+        # Every button, each time: a shortcut changed in the settings shows up here.
+        shortcuts = getattr(self, 'shortcuts', None)
+        for control, label in self._player_names.items():
+            self._set_player_label(control, label_with_shortcut(label, self._player_actions[control], shortcuts))
         unsupported = PLAYER_UNSUPPORTED.get(name, ())
         changed = False
         for control, action in self._player_actions.items():

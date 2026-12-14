@@ -99,10 +99,10 @@ def main():
             key(wx.WXK_RETURN)
             assert frame.clients['TikTok'].execute.call_args.args[0] == 'toggle_like'
             assert frame.player_focus_target is frame.like_button
-            assert frame.like_button.GetLabel() == 'Curtir ou descurtir'
+            assert frame.like_button.GetLabel().startswith('Curtir ou descurtir ')
             answer({'ok': True, 'state': True})
             assert status.call_args.args[0] == 'Curtida adicionada.'
-            assert exposed(frame.like_button, ACC_NAME) == 'Descurtir'
+            assert exposed(frame.like_button, ACC_NAME).startswith('Descurtir ')
             assert wx.Window.FindFocus() is frame.like_button
             frame.progress_slider.SetFocus()
             wx.CallLater(300, check(progress_focused))
@@ -120,7 +120,7 @@ def main():
             assert exposed(frame.progress_slider, ACC_VALUE) == '12 segundos de 45 segundos'
             assert exposed(frame.volume_slider, ACC_NAME) == 'Volume'
             assert exposed(frame.volume_slider, ACC_VALUE) == '40%'
-            assert exposed(frame.play_button, ACC_NAME) == 'Pausar'
+            assert exposed(frame.play_button, ACC_NAME).startswith('Pausar ')
             # Right arrow seeks 15 seconds, announced like Alt+Shift+Right.
             key(wx.WXK_RIGHT)
             assert client.execute.call_args.args[:2] == ('seek', 15)

@@ -381,6 +381,20 @@ def test_the_like_button_asks_the_page_only_while_its_state_is_unknown(host):
     read.assert_called_once()
 
 
+def test_each_button_tells_the_shortcut_of_its_action(host):
+    from ui.shortcuts import DEFAULT_SHORTCUTS
+    host.shortcuts = dict(DEFAULT_SHORTCUTS, toggle_like='Ctrl+L')
+    host.platform_data['TikTok']['paused'] = False
+    host._render_player()
+    assert host.play_button.GetLabel() == 'Pausar Alt+P'
+    assert host.next_button.GetLabel() == 'Próximo vídeo Alt+Seta para baixo'
+    # The key in use, not the default one.
+    assert host.like_button.GetLabel() == 'Curtir ou descurtir Ctrl+L'
+    assert host.comments_button.GetLabel() == 'Comentários Alt+Shift+C'
+    # Voltar has no shortcut of its own.
+    assert host.back_button.GetLabel() == 'Voltar'
+
+
 def test_one_read_names_every_button_that_has_a_state(host):
     host._player_focused(focus_event(host.favorite_button))
     host.clients['TikTok'].read_position.call_args.args[0](

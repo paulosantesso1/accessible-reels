@@ -1897,6 +1897,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                     self._load_window_settings()
                     self._configure_accelerators()
                     self._build_menu_bar()
+                    # The Player's buttons carry their shortcuts in their names.
+                    self._render_player()
             finally:
                 dlg.Destroy()
                 self._sync_system_hotkeys(self.IsActive())
