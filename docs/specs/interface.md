@@ -1,0 +1,253 @@
+# Spec: interface — menu inicial, Player e comentários ordenáveis
+
+- **Estado:** aprovada para implementação
+- **Data:** 2026-12-14
+- **Branch:** `feat/interface`
+- **Origem:** entrevista de design com o mantenedor; cada decisão abaixo foi tomada nela.
+
+## Problema
+
+Hoje o aplicativo abre com o foco numa caixa de texto vazia e uma mensagem falada
+que lista atalhos. Depois de abrir uma rede, a tela do Player só tem essa caixa:
+pausar, avançar, curtir e todo o resto dependem de a pessoa já conhecer os
+atalhos ou de procurar nos menus. Quem está começando não tem como descobrir o
+que o aplicativo faz percorrendo a tela.
+
+## Objetivo
+
+Tornar as funções descobríveis por navegação, com o leitor de telas, sem tirar
+nada de quem já usa os atalhos.
+
+## Regra geral
+
+**Nenhum sistema existente muda.** Todos os atalhos, menus, mensagens e fluxos
+continuam como estão. Cada controle novo é só mais um caminho para uma ação que
+já existe e passa pela mesma rota de código (`MainFrame.dispatch`). Onde esta
+spec não diz o contrário, vale o comportamento de hoje.
+
+## Entrega em três blocos
+
+Cada bloco é implementado, testado e commitado antes do seguinte, nesta ordem.
+
+---
+
+## Bloco 1 — Menu inicial
+
+### Comportamento
+
+- É uma tela do painel esquerdo (`self.activities`), o mesmo que alterna entre
+  Player, Comentários, Pesquisa e Chat da live.
+- É a tela mostrada quando o aplicativo abre, e recebe o foco.
+- É uma lista nativa (`wx.ListBox`) com o nome acessível "Menu inicial". Setas
+  escolhem, Enter aciona.
+- Itens, nesta ordem:
+  1. TikTok
+  2. Instagram
+  3. YouTube Shorts
+  4. Kwai
+  5. Abrir link
+  6. Configurações
+  7. Ajuda de atalhos
+  8. Sair
+- Cada item de rede informa o estado local: "TikTok, não aberto" ou
+  "TikTok, aberto". O aplicativo não afirma nada sobre login.
+- Enter numa rede faz exatamente o que Ctrl+1 a Ctrl+4 fazem hoje: abre ou mostra
+  a rede, e o painel esquerdo passa para o Player. O login continua sendo feito
+  na página, com F6.
+- Os outros itens acionam as ações existentes: `open_link`, `open_settings`,
+  `show_help`, `exit`.
+- Abaixo da lista há um texto curto e relível com a dica de F1 e F2. Ele não é
+  falado sozinho.
+
+### O que muda na tela
+
+- Ao abrir, o aplicativo **não fala** mais a mensagem longa "Use Ctrl+1 para
+  abrir TikTok...". Só o anúncio de foco da lista é ouvido.
+- A linha fixa "Plataformas abertas nesta sessão" (`self.session_field`) sai da
+  tela. A linha "Plataforma ativa" continua.
+
+### Critérios de aceite
+
+- [ ] Ao abrir o aplicativo, o foco está na lista "Menu inicial", no primeiro item.
+- [ ] Nenhuma mensagem de status é falada na abertura.
+- [ ] Os oito itens aparecem na ordem acima.
+- [ ] Enter em cada rede produz o mesmo resultado que o atalho correspondente.
+- [ ] O estado do item muda para "aberto" depois que a rede é aberta.
+- [ ] Ctrl+1 a Ctrl+4 e o menu **Plataforma** funcionam como antes, com o menu
+      inicial visível ou não.
+- [ ] Depois de fechar um diálogo aberto na inicialização (novidades,
+      atualização), o foco volta para a lista.
+
+---
+
+## Bloco 2 — Player
+
+### Estrutura, de cima para baixo
+
+| # | Controle | Tipo | Ação existente |
+|---|---|---|---|
+| 1 | Voltar | botão | nova: mostra o menu inicial |
+| 2 | Descrição do vídeo | link | `open_comments` |
+| 3 | Autor | link | `open_profile` |
+| 4 | Vídeo anterior | botão | `previous_video` |
+| 5 | Pausar / Reproduzir | botão | `toggle_playback` |
+| 6 | Próximo vídeo | botão | `next_video` |
+| 7 | Volume | controle deslizante | `volume_up` / `volume_down` |
+| 8 | Progresso | controle deslizante | `seek_forward_15` / `seek_back_15` |
+| 9 | Curtir | botão | `toggle_like` |
+| 10 | Salvar | botão | `toggle_favorite` |
+| 11 | Baixar vídeo | botão | `download_video` |
+| 12 | Compartilhar | botão | `copy_link` |
+| 13 | Comentários | botão | `open_comments` |
+
+Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–13).
+
+### Navegação
+
+- São controles nativos do wx, um por linha.
+- Tab e Shift+Tab andam entre eles; seta para baixo e para cima também.
+- Enter ou Espaço aciona botões e links.
+- Nos controles deslizantes, seta para a direita e para a esquerda mudam o valor;
+  seta para cima e para baixo continuam andando entre os controles.
+- Quando uma rede abre, o foco cai na **Descrição** (item 2). O Voltar fica uma
+  seta acima.
+
+### Voltar
+
+- Mostra o menu inicial e põe o foco na lista.
+- Pausa o vídeo. A rede continua aberta, sem recarregar.
+- Escolher de novo a mesma rede no menu inicial volta ao Player e retoma o vídeo.
+- Não ganha atalho novo.
+
+### Descrição e autor
+
+- Uma linha cada; o texto quebra para outra linha quando é longo.
+- Enquanto a página carrega, a descrição mostra "Carregando vídeo...".
+- Sem descrição ou autor, valem os textos de hoje ("Sem descrição disponível.",
+  "Não identificado").
+- Alt+A e Alt+D continuam falando o autor e a descrição.
+
+### Nomes que mudam com o estado
+
+- "Pausar" quando está tocando, "Reproduzir" quando está parado.
+- "Curtir" / "Descurtir"; "Salvar" / "Remover dos salvos".
+- O nome só muda depois que a página confirma o estado. Enquanto o estado é
+  desconhecido, o botão se chama "Curtir ou descurtir" e "Salvar ou remover dos
+  salvos".
+- Se a rede mudar o estado sozinha, o nome pode ficar desatualizado até a próxima
+  ação ou até F5.
+
+### Volume e Progresso
+
+- Volume: passos de 5 pontos percentuais, como hoje. Ao focar, o leitor de telas
+  lê o valor atual.
+- Progresso: passos de 15 segundos, o mesmo de Alt+Shift+Seta. Ao focar, lê a
+  posição e a duração ("12 segundos de 45").
+- Depois de mexer, o aplicativo anuncia o novo valor, como já faz nos atalhos.
+- O Progresso não fala sozinho enquanto o vídeo toca: a leitura só é atualizada
+  quando o controle recebe o foco ou é acionado.
+- Ler a posição ao focar exige um comando novo, somente leitura, nos scripts das
+  quatro redes (nome sugerido: `position`, respondendo `{position, duration}`),
+  registrado em `ACTIONS`. É a única adição aos scripts neste bloco.
+
+### Função que a rede não tem
+
+O botão some naquela rede (por exemplo, Curtir e Salvar no Kwai). O atalho
+continua explicando o motivo, como hoje.
+
+### Sem anúncio ao trocar de vídeo
+
+Como hoje: Vídeo anterior e Próximo vídeo não falam nada. O foco fica no botão
+acionado; descrição e autor são atualizados em silêncio.
+
+### Compartilhar
+
+Copia o link do vídeo e anuncia "Link copiado.", exatamente como Alt+C.
+
+### Critérios de aceite
+
+- [ ] Os 13 controles aparecem na ordem da tabela, e todos são alcançáveis com
+      Tab e com as setas para cima e para baixo.
+- [ ] Cada controle produz o mesmo resultado e o mesmo anúncio que o atalho da
+      ação correspondente.
+- [ ] Ao abrir uma rede, o foco está na Descrição.
+- [ ] Voltar mostra o menu inicial, pausa o vídeo e não recarrega a página.
+- [ ] O nome de Pausar/Reproduzir, Curtir e Salvar só muda após a resposta da
+      página.
+- [ ] No Kwai, Curtir e Salvar não aparecem.
+- [ ] O Progresso não gera fala enquanto o vídeo toca sem interação.
+- [ ] O foco nunca fica preso num controle deslizante: seta para cima e para
+      baixo sempre saem dele.
+- [ ] Todos os atalhos existentes funcionam como antes.
+
+---
+
+## Bloco 3 — Comentários ordenáveis
+
+### Comportamento
+
+- Os scripts das quatro redes passam a devolver, para cada comentário, a data e o
+  número de curtidas, quando a página os mostra.
+- Na tela de comentários, antes da lista, há uma caixa de combinação **Ordenar**:
+  1. Ordem da rede (padrão)
+  2. Mais recentes
+  3. Mais antigos
+  4. Mais curtidos
+- Trocar a opção reorganiza a lista, mantém o comentário selecionado quando ele
+  continua na lista e anuncia, por exemplo, "Comentários ordenados por mais
+  recentes."
+- Ao abrir os comentários, o foco continua indo para a lista, como hoje.
+- Ler, responder e publicar comentários continuam como estão.
+
+### Limites conhecidos
+
+- As redes mostram datas aproximadas ("há 2 dias"); a ordem entre comentários do
+  mesmo período pode não ser exata.
+- A ordenação vale para os comentários já carregados, não para todos os do vídeo.
+- Comentário sem data ou sem curtidas vai para o fim na ordenação correspondente.
+
+### Critérios de aceite
+
+- [ ] Cada rede tem um teste de DOM que confere data e curtidas lidas de HTML
+      fictício.
+- [ ] As quatro ordenações produzem a ordem esperada numa lista de exemplo.
+- [ ] "Ordem da rede" devolve a ordem original.
+- [ ] A troca de ordenação é anunciada uma única vez.
+- [ ] Publicar e responder comentários seguem funcionando com qualquer ordenação.
+
+---
+
+## Fora do escopo
+
+- Atalhos novos.
+- Compartilhar direto para WhatsApp, Telegram ou e-mail.
+- Anúncio automático do vídeo ao trocar, ou opção para isso nas Configurações.
+- Lista de curtidos e favoritos no menu inicial.
+- Indicar no menu inicial se a pessoa está logada.
+
+## Acessibilidade
+
+Normas em `.claude/skills/accessible-ui/standards.md`. Os critérios que esta
+spec precisa respeitar:
+
+- **WCAG 2.1.1 Keyboard** e **2.1.2 No Keyboard Trap**: tudo por teclado; os
+  controles deslizantes não prendem o foco.
+- **WCAG 2.4.3 Focus Order**: ordem de foco igual à ordem visual, de cima para
+  baixo.
+- **WCAG 3.2.1 On Focus**: focar um item não aciona nada.
+- **WCAG 4.1.2 Name, Role, Value**: controles nativos, com nome que diz o
+  propósito e estado exposto.
+- **WCAG 4.1.3 Status Messages**: todo resultado passa por `MainFrame.status()`.
+- **WCAG 1.4.2 Audio Control**: Voltar pausa o vídeo; pausa, mudo e volume
+  funcionam em qualquer estado.
+
+Cada bloco passa pelo `accessibility-reviewer` antes de ser mesclado, e termina
+com um teste manual com o NVDA: ordem e texto da fala em cada controle.
+
+## Como implementar
+
+- Seguir `AGENTS.md` e as skills `accessible-ui` e `write-test`.
+- O Player novo e o menu inicial entram como mixins em `ui/`, não como mais
+  métodos em `ui/app_frame.py` (skill `extract-from-god-file`).
+- Todo teste novo verifica a mensagem anunciada e o foco, não só que o controle
+  existe.
