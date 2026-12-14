@@ -123,20 +123,31 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–13).
 - Enter ou Espaço aciona botões e links.
 - Nos controles deslizantes, seta para a direita e para a esquerda mudam o valor;
   seta para cima e para baixo continuam andando entre os controles.
-- Quando uma rede abre, o foco cai na **Descrição** (item 2). O Voltar fica uma
-  seta acima.
+- Quando uma rede abre a partir do menu inicial, o foco cai na **Descrição**
+  (item 2). O Voltar fica uma seta acima.
+- Ao voltar dos comentários ou da página (Esc, F6), o foco volta para o controle
+  do Player em que a pessoa estava, não para o topo.
+- Seta para a direita e para a esquerda não fazem nada fora dos controles
+  deslizantes.
 
 ### Voltar
 
 - Mostra o menu inicial e põe o foco na lista.
 - Pausa o vídeo. A rede continua aberta, sem recarregar.
-- Escolher de novo a mesma rede no menu inicial volta ao Player e retoma o vídeo.
+- Escolher de novo a mesma rede no menu inicial volta ao Player e retoma o
+  vídeo, sem recarregar o feed (Ctrl+1 a Ctrl+4 continuam recarregando, como
+  hoje). Um vídeo que a pessoa já tinha pausado antes do Voltar continua pausado.
 - Não ganha atalho novo.
 
 ### Descrição e autor
 
 - Uma linha cada; o texto quebra para outra linha quando é longo.
-- Enquanto a página carrega, a descrição mostra "Carregando vídeo...".
+- Enquanto a página carrega, a descrição mostra "Carregando vídeo...". Isso
+  vale para toda navegação que troca o vídeo (abrir a rede, um link, um
+  resultado, voltar ao feed). Se a página responder com erro, o texto volta ao
+  de "sem descrição", para não afirmar um carregamento que acabou.
+- Os links são o controle nativo de link do Windows. O texto vai para ele sem o
+  escape de "&" do wx, para o leitor de telas não ler "&&".
 - Sem descrição ou autor, valem os textos de hoje ("Sem descrição disponível.",
   "Não identificado").
 - Alt+A e Alt+D continuam falando o autor e a descrição.
@@ -146,8 +157,10 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–13).
 - "Pausar" quando está tocando, "Reproduzir" quando está parado.
 - "Curtir" / "Descurtir"; "Salvar" / "Remover dos salvos".
 - O nome só muda depois que a página confirma o estado. Enquanto o estado é
-  desconhecido, o botão se chama "Curtir ou descurtir" e "Salvar ou remover dos
-  salvos".
+  desconhecido, o botão se chama "Pausar ou reproduzir", "Curtir ou descurtir" e
+  "Salvar ou remover dos salvos".
+- O estado confirmado vale para o vídeo em que foi confirmado: ao trocar de
+  vídeo, os três nomes voltam ao estado desconhecido.
 - Se a rede mudar o estado sozinha, o nome pode ficar desatualizado até a próxima
   ação ou até F5.
 
@@ -156,13 +169,22 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–13).
 - Volume: passos de 5 pontos percentuais, como hoje. Ao focar, o leitor de telas
   lê o valor atual.
 - Progresso: passos de 15 segundos, o mesmo de Alt+Shift+Seta. Ao focar, lê a
-  posição e a duração ("12 segundos de 45").
+  posição e a duração ("12 segundos de 45 segundos").
+- O valor dos dois controles é exposto em palavras ("40%", "12 segundos de 45
+  segundos"); o controle nativo exporia uma porcentagem do intervalo.
+- Ao focar, o valor fica vazio até a página responder, para não ler como atual
+  uma posição antiga.
+- Home, End, Page Up e Page Down não fazem nada nesses controles. O mouse ainda
+  não muda o valor.
 - Depois de mexer, o aplicativo anuncia o novo valor, como já faz nos atalhos.
 - O Progresso não fala sozinho enquanto o vídeo toca: a leitura só é atualizada
   quando o controle recebe o foco ou é acionado.
-- Ler a posição ao focar exige um comando novo, somente leitura, nos scripts das
-  quatro redes (nome sugerido: `position`, respondendo `{position, duration}`),
-  registrado em `ACTIONS`. É a única adição aos scripts neste bloco.
+- Ler a posição ao focar é uma leitura fora da fila de comandos
+  (`WebViewClient.read_position`, `window.__accessiblePosition` em
+  `transport.js`), e não uma ação em `ACTIONS`: passar o foco por um controle não
+  pode fazer um atalho apertado em seguida esperar ou ser recusado. Cada script
+  de rede só informa qual é o vídeo na tela (`__accessibleActiveVideo`). É a
+  única adição aos scripts neste bloco.
 
 ### Função que a rede não tem
 
