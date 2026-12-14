@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from ui.webview_client import ACTIONS, WebViewClient
+from ui.webview_client import ACTIONS, INSTAGRAM_UNAVAILABLE_SCRIPT, WebViewClient
 
 
 def make_client(platform='TikTok'):
@@ -494,3 +494,62 @@ def test_spontaneous_live_chat_message_is_dispatched_to_handler():
 
     client._message(event)
     assert received == ["Bruno: Olá a todos!"]
+
+
+def test_instagram_unavailable_page_after_site_redirect_returns_to_reels():
+    client = make_client('Instagram')
+    client.on_notice = Mock()
+    client.view.GetCurrentURL.return_value = 'https://www.instagram.com/accounts/onetap/'
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client._loaded(Mock())
+        unavailable_check = evaluate.call_args_list[0]
+        assert unavailable_check.args[1] == INSTAGRAM_UNAVAILABLE_SCRIPT
+        unavailable_check.args[2](True, None)
+
+    client.view.LoadURL.assert_called_once_with('https://www.instagram.com/reels/')
+    client.on_notice.assert_called_once()
+
+
+def test_instagram_unavailable_recovery_happens_only_once():
+    client = make_client('Instagram')
+    client.view.GetCurrentURL.return_value = 'https://www.instagram.com/accounts/onetap/'
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client._loaded(Mock())
+        evaluate.call_args_list[0].args[2](True, None)
+        evaluate.reset_mock()
+        client._loaded(Mock())
+        scripts = [call.args[1] for call in evaluate.call_args_list]
+
+    assert not any(script == INSTAGRAM_UNAVAILABLE_SCRIPT for script in scripts)
+    client.view.LoadURL.assert_called_once()
+
+
+def test_instagram_unavailable_page_requested_by_the_user_is_kept():
+    client = make_client('Instagram')
+    client.navigate('https://www.instagram.com/reel/AAAAAAAAAAA/')
+    client.view.LoadURL.reset_mock()
+    client.view.GetCurrentURL.return_value = 'https://www.instagram.com/reel/AAAAAAAAAAA/'
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client._loaded(Mock())
+        scripts = [call.args[1] for call in evaluate.call_args_list]
+
+    assert not any(script == INSTAGRAM_UNAVAILABLE_SCRIPT for script in scripts)
+    client.view.LoadURL.assert_not_called()
+
+
+@pytest.mark.parametrize('platform', ['TikTok', 'YouTube'])
+def test_unavailable_page_check_is_instagram_only(platform):
+    client = make_client(platform)
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client._loaded(Mock())
+        scripts = [call.args[1] for call in evaluate.call_args_list]
+    assert not any(script == INSTAGRAM_UNAVAILABLE_SCRIPT for script in scripts)
+
+
+def test_instagram_available_page_is_not_left():
+    client = make_client('Instagram')
+    client.view.GetCurrentURL.return_value = 'https://www.instagram.com/reels/DgXkekuRc64/'
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client._loaded(Mock())
+        evaluate.call_args_list[0].args[2](False, None)
+    client.view.LoadURL.assert_not_called()
