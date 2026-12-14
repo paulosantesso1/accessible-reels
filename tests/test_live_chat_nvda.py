@@ -157,7 +157,7 @@ def test_close_live_chat_deactivates_and_restores_player():
         _live_chat_open=True,
         clients={"TikTok": mock_client},
         activities=activities,
-        details_field=details_field,
+        player_focus_target=details_field,
     )
     MainFrame._close_live_chat(frame, notify=True)
     assert frame._live_chat_open is False

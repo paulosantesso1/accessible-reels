@@ -931,6 +931,8 @@
     if (event.shiftKey) return null;
     return ({f5: "refresh_info"})[key];
   }
+  // The Player reads the position of this video outside the command queue.
+  globalThis.__accessibleActiveVideo = activeVideo;
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type !== "accessible-reels-command" || message.platform !== "instagram") return false;
     enqueue(message.action, message.argument).then(result => sendResponse({ok: true, ...result}))

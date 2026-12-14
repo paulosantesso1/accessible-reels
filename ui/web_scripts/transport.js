@@ -65,6 +65,14 @@
       return await new Promise(resolve => listener({type:'accessible-reels-command',platform,action,argument}, {}, resolve));
     } finally { commandToken = null; }
   };
+  // Read-only and outside the command queue: the Player's sliders ask for it
+  // when they take the focus, and that must never hold back a real command.
+  globalThis.__accessiblePosition = () => {
+    const video = globalThis.__accessibleActiveVideo?.();
+    if (!video) return null;
+    return {position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : null,
+            paused: video.paused, volume: video.muted ? 0 : video.volume};
+  };
   globalThis.__accessibleSetActive = active => {
     globalThis.__accessibleNetworkActive = Boolean(active);
     if (!active) document.querySelectorAll('video,audio').forEach(v => v.pause());

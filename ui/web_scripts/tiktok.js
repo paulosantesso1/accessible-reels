@@ -2252,6 +2252,8 @@
     throw new Error("Comando desconhecido recebido pela extensão.");
   }
 
+  // The Player reads the position of this video outside the command queue.
+  globalThis.__accessibleActiveVideo = activeVideo;
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.type !== "accessible-reels-command") return false;
     execute(message.action, message.argument)

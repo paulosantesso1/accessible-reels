@@ -386,6 +386,8 @@
         throw new Error('Esta ação não está disponível no Kwai.');
     }
 
+    // O Player lê a posição deste vídeo fora da fila de comandos.
+    globalThis.__accessibleActiveVideo = activeVideo;
     transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         execute(message.action, message.argument)
             .then((result) => sendResponse({ ok: true, ...result }))

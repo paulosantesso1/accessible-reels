@@ -1,0 +1,420 @@
+"""The Player's controls are one more path to actions the shortcuts already run."""
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+import wx
+import wx.adv
+
+from ui.app_frame import MainFrame
+from ui.player_panel import (LOADING_TEXT, PlayerPanelMixin, apply_player_result, author_text,
+                             description_text, native_link_markup, progress_text, toggle_label, volume_text)
+
+
+def test_button_names_follow_the_confirmed_state():
+    assert toggle_label('paused', False) == 'Pausar'
+    assert toggle_label('paused', True) == 'Reproduzir'
+    assert toggle_label('liked', False) == 'Curtir'
+    assert toggle_label('liked', True) == 'Descurtir'
+    assert toggle_label('favorited', False) == 'Salvar'
+    assert toggle_label('favorited', True) == 'Remover dos salvos'
+
+
+@pytest.mark.parametrize('unknown', [None, 'yes', 1])
+def test_button_names_claim_nothing_while_the_state_is_unknown(unknown):
+    assert toggle_label('paused', unknown) == 'Pausar ou reproduzir'
+    assert toggle_label('liked', unknown) == 'Curtir ou descurtir'
+    assert toggle_label('favorited', unknown) == 'Salvar ou remover dos salvos'
+
+
+def test_description_and_author_fit_one_line_and_keep_todays_fallbacks():
+    assert description_text('  Um Reel\n\nacessível.  ') == 'Um Reel acessível.'
+    assert description_text('') == 'Sem descrição disponível.'
+    assert author_text(None) == 'Não identificado'
+    assert author_text('@ana') == '@ana'
+
+
+@pytest.mark.parametrize('position, duration, expected', [
+    (12, 45, '12 segundos de 45 segundos'),
+    (0, 45, '0 segundos de 45 segundos'),
+    (61, 130.4, '1 minuto e 1 segundo de 2 minutos e 10 segundos'),
+    (120, 120, '2 minutos de 2 minutos'),
+    (12, None, '12 segundos'),
+    (None, 45, ''),
+])
+def test_progress_is_told_in_words(position, duration, expected):
+    assert progress_text(position, duration) == expected
+
+
+def test_native_link_text_keeps_ampersands_and_cannot_close_its_own_link():
+    assert native_link_markup('Tom & Jerry') == '<A HREF="about:blank">Tom & Jerry</A>'
+    assert native_link_markup('a </a> <A href="x">b <3') == '<A HREF="about:blank">a ‹/a> ‹A href="x">b <3</A>'
+
+
+def test_volume_is_told_as_a_percentage_or_as_unknown():
+    assert volume_text(35) == '35%'
+    assert volume_text(None) == ''
+
+
+def test_like_is_recorded_only_when_the_page_confirms_it():
+    data = {'link': 'a'}
+    apply_player_result(data, 'toggle_like', {'ok': True})
+    assert 'liked' not in data
+    apply_player_result(data, 'toggle_like', {'ok': True, 'state': True})
+    assert data['liked'] is True
+    apply_player_result(data, 'toggle_favorite', {'ok': True, 'state': False})
+    assert data['favorited'] is False and data['liked'] is True
+
+
+def test_another_video_forgets_what_was_confirmed_but_keeps_the_volume():
+    data = {'link': 'a'}
+    apply_player_result(data, 'toggle_like', {'ok': True, 'state': True})
+    apply_player_result(data, 'toggle_playback', {'ok': True, 'paused': True})
+    apply_player_result(data, 'volume_up', {'ok': True, 'volume': 0.55})
+    data['link'] = 'b'
+    apply_player_result(data, 'refresh_info', {'ok': True, 'link': 'b'})
+    assert 'liked' not in data and 'paused' not in data
+    assert data['volume'] == 55
+
+
+@pytest.mark.parametrize('action', ['next_video', 'previous_video'])
+def test_changing_video_forgets_the_state_even_without_a_link(action):
+    data = {'liked': True, 'paused': False, 'position': 9, 'duration': 30}
+    apply_player_result(data, action, {'ok': True})
+    assert not {'liked', 'paused', 'position', 'duration'} & set(data)
+
+
+def test_seek_and_position_feed_the_progress():
+    data = {'link': 'a', 'player_link': 'a'}
+    apply_player_result(data, 'position', {'ok': True, 'position': 12, 'duration': 45, 'paused': False, 'volume': 0.4})
+    assert (data['position'], data['duration'], data['paused'], data['volume']) == (12, 45, False, 40)
+    apply_player_result(data, 'seek_forward_15', {'ok': True, 'position': 27})
+    assert data['position'] == 27 and data['duration'] == 45
+    apply_player_result(data, 'position', {'ok': True, 'position': 3, 'duration': None})
+    assert data['duration'] is None
+
+
+def test_details_arriving_end_the_loading_text():
+    data = {'player_loading': True}
+    apply_player_result(data, 'play', {'ok': True, 'paused': False})
+    assert data['player_loading'] is True
+    apply_player_result(data, 'refresh_info', {'ok': True, 'author': '@ana'})
+    assert 'player_loading' not in data
+
+
+def key_event(code, *, shift=False, ctrl=False, alt=False):
+    event = Mock()
+    event.GetKeyCode.return_value = code
+    event.ShiftDown.return_value = shift
+    event.ControlDown.return_value = ctrl
+    event.AltDown.return_value = alt
+    event.HasAnyModifiers.return_value = shift or ctrl or alt
+    return event
+
+
+class Host(PlayerPanelMixin, wx.Frame):
+    """The real controls on the smallest window that can hold them."""
+
+    def __init__(self):
+        super().__init__(None, size=(380, 800))
+        self._closing_app = False
+        self._active_name = 'TikTok'
+        self.platform_data = {'TikTok': {}, 'Kwai': {}}
+        self.clients = {'TikTok': Mock(pending=None, active=True), 'Kwai': Mock(pending=None, active=True)}
+        self.activities = wx.Simplebook(self)
+        self._invoke_shortcut = Mock()
+        self._show_start_menu = Mock()
+        self.dispatch = Mock()
+        self.view = object()
+        self._build_player()
+
+    def current(self):
+        return self.view
+
+
+@pytest.fixture
+def host():
+    app = wx.App(clearSigInt=False)
+    frame = Host()
+    frame._render_player()
+    yield frame
+    frame.Destroy()
+    app.Destroy()
+
+
+def labels(frame):
+    return [control.GetLabel() if not isinstance(control, wx.Slider) else control.accessible.name
+            for control in frame._player_controls()]
+
+
+def test_controls_come_in_the_order_of_the_spec(host):
+    assert labels(host) == [
+        'Voltar', 'Sem descrição disponível.', 'Não identificado',
+        'Vídeo anterior', 'Pausar ou reproduzir', 'Próximo vídeo', 'Volume', 'Progresso',
+        'Curtir ou descurtir', 'Salvar ou remover dos salvos', 'Baixar vídeo', 'Compartilhar', 'Comentários',
+    ]
+    assert host.player_focus_target is host.description_link
+    assert isinstance(host.description_link, wx.adv.HyperlinkCtrl)
+    assert isinstance(host.author_link, wx.adv.HyperlinkCtrl)
+
+
+@pytest.mark.parametrize('attribute, action', [
+    ('description_link', 'open_comments'), ('author_link', 'open_profile'),
+    ('previous_button', 'previous_video'), ('play_button', 'toggle_playback'), ('next_button', 'next_video'),
+    ('like_button', 'toggle_like'), ('favorite_button', 'toggle_favorite'),
+    ('download_button', 'download_video'), ('share_button', 'copy_link'), ('comments_button', 'open_comments'),
+])
+def test_each_control_runs_the_action_of_its_shortcut(host, attribute, action):
+    control = getattr(host, attribute)
+    assert host._player_key(key_event(wx.WXK_RETURN), control) is True
+    host._invoke_shortcut.assert_called_once_with(action)
+
+
+def test_button_click_runs_the_same_action(host):
+    event = wx.CommandEvent(wx.wxEVT_BUTTON, host.like_button.GetId())
+    event.SetEventObject(host.like_button)
+    host.like_button.GetEventHandler().ProcessEvent(event)
+    host._invoke_shortcut.assert_called_once_with('toggle_like')
+
+
+def test_space_activates_a_link_but_is_left_to_native_buttons(host):
+    assert host._player_key(key_event(wx.WXK_SPACE), host.author_link) is True
+    host._invoke_shortcut.assert_called_once_with('open_profile')
+    assert host._player_key(key_event(wx.WXK_SPACE), host.like_button) is False
+
+
+@pytest.mark.parametrize('slider, key, action', [
+    ('volume_slider', wx.WXK_RIGHT, 'volume_up'), ('volume_slider', wx.WXK_LEFT, 'volume_down'),
+    ('progress_slider', wx.WXK_RIGHT, 'seek_forward_15'), ('progress_slider', wx.WXK_LEFT, 'seek_back_15'),
+])
+def test_slider_arrows_run_the_existing_actions(host, slider, key, action):
+    assert host._player_key(key_event(key), getattr(host, slider)) is True
+    host._invoke_shortcut.assert_called_once_with(action)
+
+
+@pytest.mark.parametrize('key', [wx.WXK_HOME, wx.WXK_END, wx.WXK_PAGEUP, wx.WXK_PAGEDOWN])
+def test_slider_keys_without_an_action_do_nothing(host, key):
+    assert host._player_key(key_event(key), host.progress_slider) is True
+    host._invoke_shortcut.assert_not_called()
+
+
+def test_up_and_down_walk_the_controls_and_never_get_stuck_on_a_slider(host):
+    focused = []
+    for control in host._player_order:
+        control.SetFocus = lambda c=control: focused.append(c)
+    assert host._player_key(key_event(wx.WXK_DOWN), host.volume_slider) is True
+    assert host._player_key(key_event(wx.WXK_UP), host.volume_slider) is True
+    assert host._player_key(key_event(wx.WXK_DOWN), host.description_link) is True
+    assert focused == [host.progress_slider, host.next_button, host.author_link]
+
+
+def test_arrows_stop_at_the_ends_and_tab_wraps(host):
+    focused = []
+    for control in host._player_order:
+        control.SetFocus = lambda c=control: focused.append(c)
+    host._player_key(key_event(wx.WXK_UP), host.back_button)
+    host._player_key(key_event(wx.WXK_DOWN), host.comments_button)
+    assert focused == []
+    host._player_key(key_event(wx.WXK_TAB), host.comments_button)
+    host._player_key(key_event(wx.WXK_TAB, shift=True), host.back_button)
+    assert focused == [host.back_button, host.comments_button]
+
+
+@pytest.mark.parametrize('key', [wx.WXK_LEFT, wx.WXK_RIGHT])
+def test_sideways_arrows_do_not_move_the_focus_off_a_button(host, key):
+    assert host._player_key(key_event(key), host.like_button) is True
+    host._invoke_shortcut.assert_not_called()
+
+
+def focus_event(control):
+    return Mock(GetEventObject=Mock(return_value=control))
+
+
+def test_the_player_remembers_the_control_to_return_to(host):
+    host._player_focused(focus_event(host.comments_button))
+    assert host.player_focus_target is host.comments_button
+    host._focus_player_top()
+    assert host.player_focus_target is host.description_link
+
+
+def test_a_hidden_control_is_not_the_one_to_return_to(host):
+    host._player_focused(focus_event(host.like_button))
+    host._active_name = 'Kwai'
+    host._render_player()
+    assert host.player_focus_target is host.description_link
+
+
+def test_shortcut_keys_and_other_screens_are_not_taken(host):
+    assert host._player_key(key_event(wx.WXK_DOWN, alt=True), host.like_button) is False
+    assert host._player_key(key_event(wx.WXK_DOWN), wx.Panel(host)) is False
+    assert host._player_key(key_event(ord('A')), host.like_button) is False
+
+
+def test_window_key_hook_asks_the_player_first():
+    frame = Mock(start_menu_page=4)
+    frame.activities.GetSelection.return_value = 0
+    frame._player_key.return_value = True
+    event = key_event(wx.WXK_DOWN)
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=frame.like_button):
+        MainFrame._plain_shortcuts(frame, event)
+    frame._player_key.assert_called_once_with(event, frame.like_button)
+    event.Skip.assert_not_called()
+
+
+def test_render_shows_details_and_confirmed_names(host):
+    host.platform_data['TikTok'].update(author='@ana', description='Gato\ntocando piano', paused=False,
+                                        liked=True, favorited=False)
+    host._render_player()
+    assert host.description_link.GetLabel() == 'Gato tocando piano'
+    assert host.author_link.GetLabel() == '@ana'
+    assert host.play_button.GetLabel() == 'Pausar'
+    assert host.like_button.GetLabel() == 'Descurtir'
+    assert host.favorite_button.GetLabel() == 'Salvar'
+
+
+def test_render_does_not_rewrite_an_unchanged_name(host):
+    host.platform_data['TikTok'].update(author='@ana', description='x', liked=True)
+    host._render_player()
+    with patch.object(host.like_button, 'SetLabel') as set_label, \
+         patch.object(host.description_link, 'SetLabel') as set_text:
+        host._render_player()
+    set_label.assert_not_called()
+    set_text.assert_not_called()
+
+
+def test_loading_text_covers_a_video_that_is_being_replaced(host):
+    host.platform_data['TikTok'].update(author='@ana', description='antigo', liked=True)
+    host._reset_player_video('TikTok')
+    host._render_player()
+    assert host.description_link.GetLabel() == LOADING_TEXT
+    assert host.like_button.GetLabel() == 'Curtir ou descurtir'
+
+
+def test_a_failed_load_stops_saying_the_video_is_loading(host):
+    host._reset_player_video('TikTok')
+    assert host.description_link.GetLabel() == LOADING_TEXT
+    host._player_load_failed('TikTok')
+    assert host.description_link.GetLabel() == 'Sem descrição disponível.'
+
+
+def test_a_failed_command_reaches_the_player_before_being_announced():
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {}})
+    MainFrame._platform_error(frame, 'TikTok', 'Faça login.')
+    frame._player_load_failed.assert_called_once_with('TikTok')
+    frame.status.assert_called_once_with('Faça login.')
+
+
+def test_buttons_of_a_function_the_platform_lacks_are_hidden_there(host):
+    host._active_name = 'Kwai'
+    host._render_player()
+    assert not host.like_button.IsShown() and not host.favorite_button.IsShown()
+    assert 'Curtir ou descurtir' not in labels(host)
+    assert labels(host)[-3:] == ['Baixar vídeo', 'Compartilhar', 'Comentários']
+    host._active_name = 'TikTok'
+    host._render_player()
+    assert host.like_button.IsShown() and host.favorite_button.IsShown()
+
+
+def test_sliders_tell_name_and_value_in_words(host):
+    host.platform_data['TikTok'].update(volume=40, position=12, duration=45)
+    host._render_player()
+    assert host.volume_slider.accessible.GetName(0) == (wx.ACC_OK, 'Volume')
+    assert host.volume_slider.accessible.GetValue(0) == (wx.ACC_OK, '40%')
+    assert host.progress_slider.accessible.GetValue(0) == (wx.ACC_OK, '12 segundos de 45 segundos')
+    assert (host.progress_slider.GetValue(), host.progress_slider.GetMax()) == (12, 45)
+    assert host.volume_slider.GetValue() == 40
+    assert host.volume_slider.accessible.GetName(1)[0] == wx.ACC_NOT_IMPLEMENTED
+
+
+def test_sliders_expose_no_value_before_the_page_is_read(host):
+    assert host.progress_slider.accessible.value == ''
+    assert host.volume_slider.accessible.value == ''
+
+
+def test_leaving_the_progress_forgets_a_position_that_keeps_moving(host):
+    host.platform_data['TikTok'].update(position=12, duration=45)
+    host._player_slider_blur(focus_event(host.progress_slider))
+    assert 'position' not in host.platform_data['TikTok']
+    host.platform_data['TikTok'].update(position=12, volume=40)
+    host._player_slider_blur(focus_event(host.volume_slider))
+    assert host.platform_data['TikTok']['position'] == 12
+
+
+def test_focused_slider_keeps_its_thumb_so_the_value_is_not_spoken_twice(host):
+    host.platform_data['TikTok'].update(position=12, duration=45)
+    host._render_player()
+    host.platform_data['TikTok']['position'] = 27
+    with patch('ui.player_panel.wx.Window.FindFocus', return_value=host.progress_slider):
+        host._render_player()
+    assert host.progress_slider.GetValue() == 12
+    assert host.progress_slider.accessible.value == '27 segundos de 45 segundos'
+    host._render_player()
+    assert host.progress_slider.GetValue() == 27
+
+
+def test_focusing_a_slider_reads_the_position_outside_the_command_queue(host):
+    host.status = Mock()
+    host._player_focused(focus_event(host.progress_slider))
+    client = host.clients['TikTok']
+    client.execute.assert_not_called()
+    with patch('ui.player_panel.wx.Window.FindFocus', return_value=host.progress_slider):
+        client.read_position.call_args.args[0]({'position': 12, 'duration': 45, 'paused': False, 'volume': 0.4})
+    host.status.assert_not_called()
+    assert host.progress_slider.GetValue() == 12
+    assert host.progress_slider.accessible.value == '12 segundos de 45 segundos'
+    assert host.play_button.GetLabel() == 'Pausar'
+
+
+def test_focusing_a_button_reads_nothing(host):
+    host._player_focused(focus_event(host.like_button))
+    host.clients['TikTok'].read_position.assert_not_called()
+
+
+def test_a_failed_position_read_is_not_announced(host):
+    host.status = Mock()
+    host._player_position_read('TikTok', None)
+    host.status.assert_not_called()
+    assert 'position' not in host.platform_data['TikTok']
+
+
+def test_back_pauses_the_video_and_shows_the_start_menu(host):
+    host.platform_data['TikTok']['paused'] = False
+    assert host._player_key(key_event(wx.WXK_RETURN), host.back_button) is True
+    host.clients['TikTok'].pause_media.assert_called_once_with()
+    host.clients['TikTok'].navigate.assert_not_called()
+    host._show_start_menu.assert_called_once_with()
+    assert 'paused' not in host.platform_data['TikTok']
+    host._invoke_shortcut.assert_not_called()
+
+
+def test_returning_to_the_player_resumes_only_what_back_paused(host):
+    host.activities.AddPage(wx.Panel(host.activities), 'Menu inicial')
+    host.back_to_start_menu()
+    host._return_to_player()
+    host.dispatch.assert_called_once_with('play')
+    assert host.activities.GetSelection() == 0
+    host._return_to_player()
+    host.dispatch.assert_called_once_with('play')
+
+
+def test_a_video_the_user_had_paused_stays_paused_after_the_menu(host):
+    host.activities.AddPage(wx.Panel(host.activities), 'Menu inicial')
+    host.platform_data['TikTok']['paused'] = True
+    host.back_to_start_menu()
+    host._return_to_player()
+    host.dispatch.assert_not_called()
+
+
+def test_page_result_reaches_the_player_through_the_frame():
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {}})
+    MainFrame._result(frame, 'TikTok', 'toggle_like', None, {'ok': True, 'state': True})
+    assert frame.platform_data['TikTok']['liked'] is True
+    frame._restore_fields.assert_called_once_with()
+    frame.status.assert_called_once_with('Curtida adicionada.')
+
+
+def test_video_change_stays_silent():
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {'liked': True}})
+    MainFrame._result(frame, 'TikTok', 'next_video', None, {'ok': True, 'author': '@bia', 'description': 'd'})
+    frame.status.assert_not_called()
+    assert 'liked' not in frame.platform_data['TikTok']

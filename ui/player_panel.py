@@ -1,0 +1,418 @@
+"""Player screen: every control is one more path to an action a shortcut already runs."""
+from __future__ import annotations
+
+import ctypes
+import re
+
+import wx
+import wx.adv
+from wx.lib.wordwrap import wordwrap
+
+from app_logging import get_logger
+from ui.shortcuts import SEEK_SECONDS
+
+logger = get_logger()
+
+LOADING_TEXT = 'Carregando vídeo...'
+# Controls a platform's site has no function for; they are hidden there, and the
+# shortcut keeps explaining why.
+PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite'})}
+# What the page confirmed about the video on screen. It stops being true as soon
+# as another video takes its place; the volume belongs to the player and stays.
+VIDEO_STATE_KEYS = ('paused', 'liked', 'favorited', 'position', 'duration')
+TOGGLE_LABELS = {
+    'paused': {None: 'Pausar ou reproduzir', True: 'Reproduzir', False: 'Pausar'},
+    'liked': {None: 'Curtir ou descurtir', True: 'Descurtir', False: 'Curtir'},
+    'favorited': {None: 'Salvar ou remover dos salvos', True: 'Remover dos salvos', False: 'Salvar'},
+}
+SLIDER_KEYS = {
+    'volume': {wx.WXK_RIGHT: 'volume_up', wx.WXK_LEFT: 'volume_down'},
+    'progress': {wx.WXK_RIGHT: 'seek_forward_15', wx.WXK_LEFT: 'seek_back_15'},
+}
+# Keys a native slider would act on by itself. The value only changes through
+# the existing actions, so these are swallowed instead of moving the thumb.
+SLIDER_IGNORED_KEYS = frozenset({wx.WXK_HOME, wx.WXK_END, wx.WXK_PAGEUP, wx.WXK_PAGEDOWN})
+MAX_DESCRIPTION_LINES = 6
+
+
+def toggle_label(kind, state):
+    """Button name for a state the page confirmed, or a neutral one while unknown."""
+    return TOGGLE_LABELS[kind][state if isinstance(state, bool) else None]
+
+
+def one_line(text, fallback):
+    return ' '.join(str(text or '').split()) or fallback
+
+
+def native_link_markup(text):
+    """The native link's own text for a label, with nothing it would parse.
+
+    The control reads '<a' and '</a>' as markup, so a description holding them
+    would cut its own link short.
+    """
+    return '<A HREF="about:blank">' + re.sub(r'<(?=/?a\b)', '‹', text, flags=re.IGNORECASE) + '</A>'
+
+
+def description_text(description):
+    return one_line(description, 'Sem descrição disponível.')
+
+
+def author_text(author):
+    return one_line(author, 'Não identificado')
+
+
+def duration_text(seconds):
+    seconds = max(0, round(seconds))
+    minutes, rest = divmod(seconds, 60)
+    parts = []
+    if minutes:
+        parts.append(f"{minutes} {'minuto' if minutes == 1 else 'minutos'}")
+    if rest or not minutes:
+        parts.append(f"{rest} {'segundo' if rest == 1 else 'segundos'}")
+    return ' e '.join(parts)
+
+
+def progress_text(position, duration):
+    if not isinstance(position, (int, float)):
+        # Empty until the page answers: a stale value would be read as current.
+        return ''
+    if not isinstance(duration, (int, float)) or duration <= 0:
+        return duration_text(position)
+    return f'{duration_text(position)} de {duration_text(duration)}'
+
+
+def volume_text(volume):
+    return f'{volume}%' if isinstance(volume, int) else ''
+
+
+def apply_player_result(data, action, result):
+    """Record what a page answer confirmed about the video and the player."""
+    link = data.get('link')
+    if action in ('next_video', 'previous_video') or link != data.get('player_link'):
+        for key in VIDEO_STATE_KEYS:
+            data.pop(key, None)
+        data['player_link'] = link
+    if 'author' in result or 'description' in result:
+        data.pop('player_loading', None)
+    if isinstance(result.get('paused'), bool):
+        data['paused'] = result['paused']
+    if action == 'toggle_like' and isinstance(result.get('state'), bool):
+        data['liked'] = result['state']
+    if action == 'toggle_favorite' and isinstance(result.get('state'), bool):
+        data['favorited'] = result['state']
+    if isinstance(result.get('volume'), (int, float)) and action in ('volume_up', 'volume_down', 'position'):
+        data['volume'] = round(result['volume'] * 100)
+    if isinstance(result.get('position'), (int, float)) and (action in SEEK_SECONDS or action == 'position'):
+        data['position'] = result['position']
+    if action == 'position':
+        duration = result.get('duration')
+        data['duration'] = duration if isinstance(duration, (int, float)) and duration > 0 else None
+
+
+class SliderAccessible(wx.Accessible):
+    """Name and value as words.
+
+    A native slider reports its value as a percentage of the range, which says
+    nothing useful about a position in a video.
+    """
+
+    def __init__(self, window, name):
+        super().__init__(window)
+        self.name = name
+        self.value = ''
+
+    def GetName(self, childId):
+        # The thumb and the page areas keep their native names.
+        return (wx.ACC_OK, self.name) if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
+
+    def GetValue(self, childId):
+        return (wx.ACC_OK, self.value) if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
+
+
+class PlayerPanelMixin:
+    def _build_player(self):
+        page = wx.Panel(self.activities)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        self._player_actions = {}
+        self._player_order = []
+
+        def add(control, action, parent_sizer, flags=wx.EXPAND | wx.ALL):
+            self._player_actions[control] = action
+            self._player_order.append(control)
+            control.Bind(wx.EVT_SET_FOCUS, self._player_focused)
+            parent_sizer.Add(control, 0, flags, 4)
+            return control
+
+        def button(parent, label, action, parent_sizer):
+            control = wx.Button(parent, label=label)
+            control.Bind(wx.EVT_BUTTON, lambda event, c=control: self._player_invoke(c))
+            return add(control, action, parent_sizer)
+
+        def link(parent, action, parent_sizer):
+            # The URL is never opened: the click runs the app action instead.
+            control = wx.adv.HyperlinkCtrl(parent, label=LOADING_TEXT, url='about:blank',
+                                           style=wx.adv.HL_ALIGN_LEFT | wx.BORDER_NONE)
+            control.Bind(wx.adv.EVT_HYPERLINK, lambda event, c=control: self._player_invoke(c))
+            return add(control, action, parent_sizer)
+
+        def slider(parent, name, kind, parent_sizer):
+            parent_sizer.Add(wx.StaticText(parent, label=name), 0, wx.LEFT | wx.TOP, 4)
+            control = wx.Slider(parent, value=0, minValue=0, maxValue=100)
+            control.kind = kind
+            control.accessible = SliderAccessible(control, name)
+            control.SetAccessible(control.accessible)
+            control.Bind(wx.EVT_KILL_FOCUS, self._player_slider_blur)
+            # The mouse cannot seek or set the volume yet; undo what it dragged.
+            control.Bind(wx.EVT_SLIDER, self._player_slider_dragged)
+            return add(control, kind, parent_sizer)
+
+        self.back_button = button(page, 'Voltar', 'back', sizer)
+
+        video = wx.StaticBoxSizer(wx.VERTICAL, page, 'Vídeo')
+        box = video.GetStaticBox()
+        self.description_link = link(box, 'open_comments', video)
+        self.author_link = link(box, 'open_profile', video)
+        sizer.Add(video, 0, wx.EXPAND | wx.ALL, 4)
+        self.player_focus_target = self.description_link
+
+        playback = wx.StaticBoxSizer(wx.VERTICAL, page, 'Reprodução')
+        box = playback.GetStaticBox()
+        self.previous_button = button(box, 'Vídeo anterior', 'previous_video', playback)
+        self.play_button = button(box, toggle_label('paused', None), 'toggle_playback', playback)
+        self.next_button = button(box, 'Próximo vídeo', 'next_video', playback)
+        self.volume_slider = slider(box, 'Volume', 'volume', playback)
+        self.progress_slider = slider(box, 'Progresso', 'progress', playback)
+        sizer.Add(playback, 0, wx.EXPAND | wx.ALL, 4)
+
+        actions = wx.StaticBoxSizer(wx.VERTICAL, page, 'Ações')
+        box = actions.GetStaticBox()
+        self.like_button = button(box, toggle_label('liked', None), 'toggle_like', actions)
+        self.favorite_button = button(box, toggle_label('favorited', None), 'toggle_favorite', actions)
+        self.download_button = button(box, 'Baixar vídeo', 'download_video', actions)
+        self.share_button = button(box, 'Compartilhar', 'copy_link', actions)
+        self.comments_button = button(box, 'Comentários', 'open_comments', actions)
+        sizer.Add(actions, 0, wx.EXPAND | wx.ALL, 4)
+
+        sizer.AddStretchSpacer()
+        page.SetSizer(sizer)
+        self.player_page = page
+        self.activities.AddPage(page, 'Player')
+
+    def _player_controls(self):
+        """Controls that can take the focus now, top to bottom."""
+        return [control for control in self._player_order if control.IsShown() and control.IsEnabled()]
+
+    def _player_invoke(self, control):
+        action = self._player_actions[control]
+        if action == 'back':
+            self.back_to_start_menu()
+        else:
+            self._invoke_shortcut(action)
+
+    def _player_key(self, event, focused):
+        """Arrow, Tab and Enter handling for the Player. True when the key was used."""
+        if self.activities.GetSelection() != 0 or focused not in self._player_actions:
+            return False
+        key = event.GetKeyCode()
+        if key == wx.WXK_TAB and not event.ControlDown() and not event.AltDown():
+            # Tab stays in the app, as on the other screens; F6 goes to the page.
+            self._player_move(focused, -1 if event.ShiftDown() else 1, wrap=True)
+            return True
+        if event.HasAnyModifiers():
+            return False
+        if key in (wx.WXK_UP, wx.WXK_DOWN):
+            self._player_move(focused, -1 if key == wx.WXK_UP else 1, wrap=False)
+            return True
+        kind = self._player_actions[focused]
+        if kind in SLIDER_KEYS:
+            if key in SLIDER_KEYS[kind]:
+                self._invoke_shortcut(SLIDER_KEYS[kind][key])
+                return True
+            return key in SLIDER_IGNORED_KEYS
+        if key in (wx.WXK_LEFT, wx.WXK_RIGHT):
+            # Native navigation would move the focus sideways; only Up and Down do.
+            return True
+        if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) or (
+                key == wx.WXK_SPACE and isinstance(focused, wx.adv.HyperlinkCtrl)):
+            self._player_invoke(focused)
+            return True
+        return False
+
+    def _player_move(self, source, offset, wrap):
+        controls = self._player_controls()
+        if source not in controls:
+            return
+        index = controls.index(source) + offset
+        if wrap:
+            index %= len(controls)
+        if 0 <= index < len(controls):
+            controls[index].SetFocus()
+
+    def _render_player(self):
+        """Show what is known about the active platform's video; says nothing."""
+        name = self._active_name
+        data = self.platform_data.get(name, {}) if name else {}
+        loading = self.current() is not None and bool(data.get('player_loading'))
+        self._set_player_text(self.description_link,
+                              LOADING_TEXT if loading else description_text(data.get('description')))
+        self._set_player_text(self.author_link, author_text(data.get('author')))
+        self._set_player_label(self.play_button, toggle_label('paused', data.get('paused')))
+        self._set_player_label(self.like_button, toggle_label('liked', data.get('liked')))
+        self._set_player_label(self.favorite_button, toggle_label('favorited', data.get('favorited')))
+        unsupported = PLAYER_UNSUPPORTED.get(name, ())
+        changed = False
+        for control, action in self._player_actions.items():
+            show = action not in unsupported
+            if control.IsShown() != show:
+                if not show and self.player_focus_target is control:
+                    self.player_focus_target = self.description_link
+                if not show and wx.Window.FindFocus() is control:
+                    self.description_link.SetFocus()
+                control.Show(show)
+                changed = True
+        volume = data.get('volume')
+        self._set_player_slider(self.volume_slider, volume if isinstance(volume, int) else 0, 100,
+                                volume_text(volume))
+        position, duration = data.get('position'), data.get('duration')
+        known = isinstance(position, (int, float))
+        length = round(duration) if isinstance(duration, (int, float)) and duration > 0 else 0
+        self._set_player_slider(self.progress_slider, round(position) if known else 0,
+                                max(length, round(position) if known else 0, 1),
+                                progress_text(position, duration))
+        if changed:
+            self.player_page.Layout()
+
+    def _set_player_label(self, control, label):
+        # Rewriting an unchanged name would make the screen reader read it again.
+        if control.GetLabel() != label:
+            control.SetLabel(label)
+
+    def _set_player_text(self, control, text):
+        if control.GetLabel() == text:
+            return
+        control.SetLabel(text)
+        if wx.Platform == '__WXMSW__':
+            # wx doubles every '&' for the native link, and the screen reader
+            # would read "&&". Turn prefixes off and write the text as it is.
+            user32 = ctypes.windll.user32
+            handle = control.GetHandle()
+            user32.SetWindowLongW(handle, -16, user32.GetWindowLongW(handle, -16) | 0x0004)  # LWS_NOPREFIX
+            user32.SetWindowTextW(handle, native_link_markup(text))
+        # The native link wraps only inside the height it is given.
+        width = max(control.GetParent().GetClientSize().width - 24, 200)
+        dc = wx.ClientDC(control)
+        dc.SetFont(control.GetFont())
+        lines = min(wordwrap(text, width, dc).count('\n') + 1, MAX_DESCRIPTION_LINES)
+        control.SetMinSize((-1, lines * (dc.GetCharHeight() + 2)))
+        self.player_page.Layout()
+
+    def _set_player_slider(self, slider, value, maximum, text):
+        focused = wx.Window.FindFocus() is slider
+        text_changed = slider.accessible.value != text
+        slider.accessible.value = text
+        # Moving the thumb makes the screen reader speak the value. While the
+        # slider has the focus the app has already announced the result, so the
+        # thumb waits for the focus to leave instead of saying it twice.
+        if focused and not getattr(self, '_player_reading', False):
+            return
+        if slider.GetMax() != maximum:
+            slider.SetRange(0, maximum)
+        if slider.GetValue() != value:
+            slider.SetValue(value)
+        elif focused and text_changed:
+            # Same thumb position, new words (the duration just became known).
+            wx.Accessible.NotifyEvent(wx.ACC_EVENT_OBJECT_VALUECHANGE, slider, wx.OBJID_CLIENT, 0)
+
+    def _player_slider_dragged(self, event):
+        self._player_reading = True
+        try:
+            self._render_player()
+        finally:
+            self._player_reading = False
+
+    def _player_focused(self, event):
+        event.Skip()
+        control = event.GetEventObject()
+        # Coming back from the comments or from the page returns here, not to the top.
+        self.player_focus_target = control
+        if isinstance(control, wx.Slider):
+            self._read_player_position()
+
+    def _player_slider_blur(self, event):
+        event.Skip()
+        if event.GetEventObject() is self.progress_slider:
+            # The video goes on playing: the next focus must not read this one.
+            self.platform_data.get(self._active_name, {}).pop('position', None)
+        wx.CallAfter(self._render_player_if_alive)
+
+    def _render_player_if_alive(self):
+        if not getattr(self, '_closing_app', False) and self:
+            self._render_player()
+
+    def _read_player_position(self):
+        """Ask the page where the video is when a slider takes the focus."""
+        name = self._active_name
+        client = self.clients.get(name)
+        if client is not None:
+            # Outside the command queue, so a shortcut pressed now is not held back.
+            client.read_position(lambda result, name=name: self._player_position_read(name, result))
+
+    def _player_position_read(self, name, result):
+        if self._closing_app or name not in self.platform_data:
+            return
+        if not isinstance(result, dict):
+            # Silent: nothing was asked for, so there is no failure to announce.
+            logger.info('Player position not available: platform=%s', name)
+            return
+        apply_player_result(self.platform_data[name], 'position', result)
+        if name == self._active_name:
+            # Nothing announces this read, so the slider itself speaks the value.
+            self._player_reading = True
+            try:
+                self._render_player()
+            finally:
+                self._player_reading = False
+
+    def _reset_player_video(self, name):
+        """Forget what was confirmed about a video that is being replaced."""
+        data = self.platform_data.get(name)
+        if not isinstance(data, dict):
+            return
+        for key in VIDEO_STATE_KEYS:
+            data.pop(key, None)
+        data['player_loading'] = True
+        if name == self._active_name:
+            self._render_player()
+
+    def _player_load_failed(self, name):
+        """Stop saying the video is loading once the page reported a failure."""
+        data = self.platform_data.get(name)
+        if isinstance(data, dict) and data.pop('player_loading', None) and name == self._active_name:
+            self._render_player()
+
+    def back_to_start_menu(self, event=None):
+        name = self._active_name
+        client = self.clients.get(name)
+        if client is not None and self.current() is not None:
+            # The video must not talk over the menu being read.
+            client.pause_media()
+            data = self.platform_data.setdefault(name, {})
+            # A video the user had already paused stays paused on the way back.
+            data['resume_from_menu'] = data.pop('paused', None) is not True
+        self._show_start_menu()
+
+    def _focus_player_top(self):
+        """Coming from the start menu, the Player starts at the description.
+
+        Set here and not when leaving the Player: hiding its page still sends a
+        focus event to the control that was focused.
+        """
+        self.player_focus_target = self.description_link
+        self.description_link.SetFocus()
+
+    def _return_to_player(self):
+        """Back from the start menu to the platform that is already on screen."""
+        self.activities.SetSelection(0)
+        self._focus_player_top()
+        if self.platform_data.get(self._active_name, {}).pop('resume_from_menu', False):
+            self.dispatch('play')

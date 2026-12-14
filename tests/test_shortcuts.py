@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import wx
+
+from ui.player_panel import PlayerPanelMixin
 import pytest
 from unittest.mock import Mock, patch
 from pathlib import Path
@@ -10,7 +12,6 @@ from ui.app_frame import (
     comment_details_text,
     comment_list_label,
     keyboard_help_text,
-    video_details_text,
     webview_browser_arguments,
 )
 from ui.shortcuts import (ACCELERATOR_SPECS, DEFAULT_SHORTCUTS,
@@ -177,6 +178,9 @@ def test_global_tab_hook_keeps_comment_navigation_out_of_the_webview():
     frame.activities.GetSelection.return_value = 1
     frame.focus_controls = Mock()
     frame._cycle_comment_focus = Mock()
+    # The real Player handler: it must leave keys of the other screens alone.
+    frame._player_actions = {}
+    frame._player_key = lambda event, focused: PlayerPanelMixin._player_key(frame, event, focused)
     event = Mock()
     event.GetKeyCode.return_value = wx.WXK_TAB
     event.ControlDown.return_value = False
@@ -206,11 +210,6 @@ def test_ctrl_number_shortcuts_open_the_requested_platform():
     harness.handlers[harness._accelerator_ids['select_instagram']](object())
     harness.handlers[harness._accelerator_ids['select_youtube']](object())
     assert harness.opened_platforms == ['TikTok', 'Instagram', 'YouTube']
-
-
-def test_video_details_keep_author_and_description_in_one_read_only_value():
-    assert video_details_text('@ana', 'Um Reel acessível.') == 'Autor: @ana\n\nDescrição:\nUm Reel acessível.'
-    assert 'Não identificado' in video_details_text('', '')
 
 
 def test_comments_use_a_short_list_label_and_full_read_only_details():

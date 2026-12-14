@@ -63,8 +63,15 @@ class StartMenuMixin:
 
     def _activate_start_menu_item(self, event=None):
         index = self.start_menu.GetSelection()
-        if 0 <= index < len(START_MENU_ITEMS):
-            self._invoke_shortcut(START_MENU_ITEMS[index][1])
+        if not 0 <= index < len(START_MENU_ITEMS):
+            return
+        _label, action, platform = START_MENU_ITEMS[index]
+        if platform is not None and platform == getattr(self, '_active_name', None) and self.current() is not None:
+            # Already on screen: the shortcut would reload its feed. Coming from
+            # the menu means going back to the video that Voltar paused.
+            self._return_to_player()
+            return
+        self._invoke_shortcut(action)
 
     def _refresh_start_menu(self):
         # Rewriting an unchanged item would make the screen reader read it again.
@@ -82,4 +89,4 @@ class StartMenuMixin:
         if self.activities.GetSelection() != self.start_menu_page:
             return
         self.activities.SetSelection(0)
-        self.player_focus_target.SetFocus()
+        self._focus_player_top()

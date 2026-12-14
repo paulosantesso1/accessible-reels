@@ -56,3 +56,57 @@ def test_seek_targets_current_video_and_preserves_pause(browser, platform, delta
         assert page.eval_on_selector('#other', 'v => v.currentTime') == 0
     finally:
         page.close()
+
+
+@pytest.mark.parametrize('platform', ['tiktok', 'instagram', 'youtube', 'kwai'])
+def test_each_platform_tells_the_player_which_video_is_on_screen(browser, platform):
+    page = browser.new_page()
+    try:
+        page.set_content('<video id="active" style="width:300px;height:300px"></video>'
+                         '<video id="other" style="display:none"></video>')
+        page.evaluate('''() => {
+          window.__accessibleTransport = {
+            storage: {local: {get: async () => ({}), set: async () => {}}},
+            runtime: {onMessage: {addListener: fn => window.listener = fn}}
+          };
+        }''')
+        page.add_script_tag(content=Path(f'ui/web_scripts/{platform}.js').read_text(encoding='utf-8'))
+        assert page.evaluate('() => window.__accessibleActiveVideo().id') == 'active'
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize('duration, expected_duration', [(45, 45), (None, None)])
+def test_position_is_read_outside_the_command_queue_and_changes_nothing(browser, duration, expected_duration):
+    page = browser.new_page()
+    try:
+        page.set_content('<video id="active"></video>')
+        page.add_script_tag(content=Path('ui/web_scripts/transport.js').read_text(encoding='utf-8'))
+        page.evaluate('''duration => {
+          const video = document.querySelector('#active');
+          Object.defineProperty(video, 'duration', {value: duration ?? NaN});
+          video.currentTime = 12;
+          video.volume = 0.4;
+          window.__accessibleActiveVideo = () => video;
+          // A command that never answers: the read must not wait for it.
+          window.__accessibleTransport.runtime.onMessage.addListener(() => {});
+          window.__accessibleRun('toggle', null, 'token', 'tiktok');
+        }''', duration)
+        result = page.evaluate('() => window.__accessiblePosition()')
+        assert result == {'position': 12, 'duration': expected_duration, 'paused': True,
+                          'volume': pytest.approx(0.4)}
+        assert page.eval_on_selector('#active', 'v => v.currentTime') == 12
+    finally:
+        page.close()
+
+
+def test_position_is_none_when_no_video_is_on_screen(browser):
+    page = browser.new_page()
+    try:
+        page.set_content('<p>login</p>')
+        page.add_script_tag(content=Path('ui/web_scripts/transport.js').read_text(encoding='utf-8'))
+        assert page.evaluate('() => window.__accessiblePosition()') is None
+        page.evaluate('() => { window.__accessibleActiveVideo = () => null; }')
+        assert page.evaluate('() => window.__accessiblePosition()') is None
+    finally:
+        page.close()

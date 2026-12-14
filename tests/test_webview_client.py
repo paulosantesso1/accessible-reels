@@ -553,3 +553,45 @@ def test_instagram_available_page_is_not_left():
         client._loaded(Mock())
         evaluate.call_args_list[0].args[2](False, None)
     client.view.LoadURL.assert_not_called()
+
+
+def test_position_is_read_without_occupying_the_command_queue():
+    client = make_client()
+    client.alive = client.ready = client.active = True
+    answers = []
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        assert client.read_position(answers.append) is True
+    assert client.pending is None
+    assert 'window.__accessiblePosition' in evaluate.call_args.args[1]
+    evaluate.call_args.args[2]({'position': 3, 'duration': 9}, None)
+    evaluate.call_args.args[2](None, 'falhou')
+    evaluate.call_args.args[2]('texto', None)
+    assert answers == [{'position': 3, 'duration': 9}, None, None]
+
+
+def test_position_is_not_read_from_a_page_that_is_not_the_active_platform():
+    client = make_client()
+    client.alive = client.ready = True
+    client.active = False
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        assert client.read_position(Mock()) is False
+    evaluate.assert_not_called()
+
+
+def test_a_position_answer_from_a_replaced_document_is_dropped():
+    client = make_client()
+    client.alive = client.ready = client.active = True
+    callback = Mock()
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client.read_position(callback)
+    client.generation += 1
+    evaluate.call_args.args[2]({'position': 3}, None)
+    callback.assert_not_called()
+
+
+def test_pausing_from_the_menu_keeps_the_platform_active():
+    client = make_client()
+    client.alive = client.ready = client.active = True
+    client.pause_media()
+    assert client.active is True
+    assert '.pause()' in client.view.RunScriptAsync.call_args.args[0]

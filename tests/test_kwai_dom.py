@@ -88,7 +88,8 @@ def test_author_and_description_reach_the_app(page, page_action, app_action, ann
 
 def test_refresh_info_fills_author_description_and_link(page):
     frame = announce('refresh_info', command(page, 'refresh_info'))
-    assert frame.platform_data['Kwai'] == {
+    data = frame.platform_data['Kwai']
+    assert {field: data[field] for field in ('author', 'description', 'link')} == {
         'author': '@ana', 'description': 'Gato tocando piano',
         'link': 'https://www.kwai.com/@ana/video/123'}
     frame.status.assert_not_called()

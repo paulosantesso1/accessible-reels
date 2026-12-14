@@ -34,6 +34,24 @@ def test_enter_takes_the_same_route_as_the_shortcut(index, action):
     frame._invoke_shortcut.assert_called_once_with(action)
 
 
+def test_enter_on_the_platform_already_on_screen_returns_to_its_video_without_reloading():
+    frame = SimpleNamespace(start_menu=Mock(), _invoke_shortcut=Mock(), _return_to_player=Mock(),
+                            _active_name='Instagram', current=Mock(return_value=object()))
+    frame.start_menu.GetSelection.return_value = 1
+    StartMenuMixin._activate_start_menu_item(frame)
+    frame._return_to_player.assert_called_once_with()
+    frame._invoke_shortcut.assert_not_called()
+
+
+def test_enter_on_another_open_platform_still_takes_the_shortcut_route():
+    frame = SimpleNamespace(start_menu=Mock(), _invoke_shortcut=Mock(), _return_to_player=Mock(),
+                            _active_name='Instagram', current=Mock(return_value=object()))
+    frame.start_menu.GetSelection.return_value = 0
+    StartMenuMixin._activate_start_menu_item(frame)
+    frame._invoke_shortcut.assert_called_once_with('select_tiktok')
+    frame._return_to_player.assert_not_called()
+
+
 def test_enter_without_a_selected_item_does_nothing():
     frame = SimpleNamespace(start_menu=Mock(), _invoke_shortcut=Mock())
     frame.start_menu.GetSelection.return_value = wx.NOT_FOUND
@@ -75,20 +93,20 @@ def test_refresh_rewrites_only_the_item_whose_state_changed():
 
 
 def test_opening_a_platform_from_the_menu_shows_the_player_and_moves_focus_there():
-    frame = SimpleNamespace(activities=Mock(), player_focus_target=Mock(), start_menu_page=4)
+    frame = SimpleNamespace(activities=Mock(), _focus_player_top=Mock(), start_menu_page=4)
     frame.activities.GetSelection.return_value = 4
     StartMenuMixin._leave_start_menu(frame)
     frame.activities.SetSelection.assert_called_once_with(0)
-    frame.player_focus_target.SetFocus.assert_called_once_with()
+    frame._focus_player_top.assert_called_once_with()
 
 
 @pytest.mark.parametrize('page', [0, 1, 2, 3])
 def test_opening_a_platform_from_another_screen_keeps_that_screen_and_its_focus(page):
-    frame = SimpleNamespace(activities=Mock(), player_focus_target=Mock(), start_menu_page=4)
+    frame = SimpleNamespace(activities=Mock(), _focus_player_top=Mock(), start_menu_page=4)
     frame.activities.GetSelection.return_value = page
     StartMenuMixin._leave_start_menu(frame)
     frame.activities.SetSelection.assert_not_called()
-    frame.player_focus_target.SetFocus.assert_not_called()
+    frame._focus_player_top.assert_not_called()
 
 
 def test_hint_names_the_keys_in_use_not_fixed_ones():

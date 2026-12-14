@@ -381,6 +381,28 @@ class WebViewClient:
         if self.alive and self.ready:
             self.view.RunScriptAsync(f'window.__accessibleSetActive?.({json.dumps(active)});')
 
+    def pause_media(self):
+        """Pause the page without marking the platform inactive, so its commands keep working."""
+        if self.alive and self.ready:
+            self.view.RunScriptAsync("document.querySelectorAll('video,audio').forEach(v => v.pause());")
+
+    def read_position(self, callback):
+        """Read where the video is without entering the command queue.
+
+        A slider asks for this just by taking the focus; going through execute()
+        would make a shortcut pressed right after it wait or be refused.
+        The callback gets the page's answer, or None when there is none.
+        """
+        if not self.alive or not self.ready or not self.active \
+                or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
+            return False
+        generation = self.generation
+        def completed(value, error):
+            if self.alive and generation == self.generation:
+                callback(value if isinstance(value, dict) and not error else None)
+        webview_native.evaluate(self.view, 'window.__accessiblePosition?.() ?? null', completed)
+        return True
+
     def execute(self, action, argument, callback):
         if self.alive and not self.active and belongs_to_platform(self.view.GetCurrentURL(), self.platform):
             # The list of results is on screen; no video is open yet.

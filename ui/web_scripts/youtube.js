@@ -902,6 +902,8 @@
         throw new Error('Ação ainda não implementada no YouTube.');
     }
 
+    // The Player reads the position of this video outside the command queue.
+    globalThis.__accessibleActiveVideo = activeVideo;
     transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         execute(message.action, message.argument)
             .then(result => sendResponse({ok: true, ...result}))

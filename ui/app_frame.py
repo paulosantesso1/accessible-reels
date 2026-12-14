@@ -19,6 +19,7 @@ from app_logging import get_logger, log_directory
 from webview_runtime import backend_version
 from ui.webview_focus import EmbeddedFocusMixin
 from ui.download_controls import DownloadControlsMixin
+from ui.player_panel import PlayerPanelMixin, apply_player_result
 from ui.start_menu import StartMenuMixin
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
 from ui.video_link import parse_video_link
@@ -175,12 +176,6 @@ def _copy_text_to_clipboard(text):
         user32.CloseClipboard()
 
 
-def video_details_text(author, description):
-    author = str(author or '').strip() or 'Não identificado'
-    description = str(description or '').strip() or 'Sem descrição disponível.'
-    return f'Autor: {author}\n\nDescrição:\n{description}'
-
-
 def comment_list_label(index, count, text):
     """Return a short, useful name for one item in the native comments list."""
     compact = ' '.join(str(text or '').split())
@@ -269,7 +264,7 @@ class ReleaseNotesDialog(wx.Dialog):
         self.notes.SetFocus()
 
 
-class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Frame):
+class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, PlayerPanelMixin, wx.Frame):
     def __init__(self, *, auto_open=False):
         super().__init__(None, title='Accessible Reels', size=(1180, 850))
         os.environ['WEBVIEW2_USER_DATA_FOLDER'] = str(webview_profile_path())
@@ -326,7 +321,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
         outer = wx.BoxSizer(wx.VERTICAL)
         outer.Add(self.panel, 1, wx.EXPAND)
         self.SetSizer(outer)
-        self._build_video_controls()
+        self._build_player()
         self._build_comments()
         self._build_search()
         self._build_live_chat()
@@ -503,6 +498,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
             if was_active:
                 self.platform_data[name]['is_list_mode'] = False
                 self.clients[name].navigate(PLATFORM_URLS[name])
+                self._reset_player_video(name)
                 self.status('Atualizando feed do ' + name + '...')
             else:
                 self.open_network()
@@ -670,24 +666,6 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
                         f'{len(data["results"])} vídeos disponíveis.')
         else:
             self._platform_error(name, message)
-
-    def _build_video_controls(self):
-        page = wx.Panel(self.activities)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(page, label='Player'), 0, wx.ALL, 8)
-        sizer.Add(wx.StaticText(page, label='Detalhes do vídeo'), 0, wx.LEFT | wx.TOP, 8)
-        self.details_field = wx.TextCtrl(page, style=wx.TE_READONLY | wx.TE_MULTILINE, size=(-1, 230))
-        self.details_field.SetName('Autor e descrição do vídeo atual, somente leitura')
-        self.details_field.Bind(wx.EVT_KEY_DOWN, self._keep_tab_in_app)
-        self.player_focus_target = self.details_field
-        sizer.Add(self.details_field, 0, wx.EXPAND | wx.ALL, 8)
-        hint = wx.StaticText(page, label='Use os atalhos para controlar a reprodução. F1 mostra todos; F6 entra na página; F10 navega pelos menus.')
-        hint.SetName('Dica de navegação')
-        hint.Wrap(300)
-        sizer.Add(hint, 0, wx.EXPAND | wx.ALL, 8)
-        sizer.AddStretchSpacer()
-        page.SetSizer(sizer)
-        self.activities.AddPage(page, 'Player')
 
     def toggle_auto_scroll(self, event=None):
         self.auto_scroll_enabled = not getattr(self, 'auto_scroll_enabled', False)
@@ -1176,7 +1154,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
             client.execute('toggle_live_chat', {'force_stop': True}, lambda res: None)
         if hasattr(self, 'activities') and self.activities.GetSelection() == 3:
             self.activities.SetSelection(0)
-            self.details_field.SetFocus()
+            self.player_focus_target.SetFocus()
         if notify:
             self.status('Chat da live fechado e leitura desativada.')
 
@@ -1382,6 +1360,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
                 self.focus_controls()
                 return
         focused = wx.Window.FindFocus()
+        if self._player_key(event, focused) is True:
+            return
         if event.GetKeyCode() == wx.WXK_TAB and not event.ControlDown() and not event.AltDown():
             if self.activities.GetSelection() == 1:
                 self._cycle_comment_focus(focused, event.ShiftDown())
@@ -1441,7 +1421,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
             self._cycle_comment_focus(event.GetEventObject(), event.ShiftDown())
             return
         controls = (
-            (self.details_field,),
+            (),  # the Player handles Tab itself, in _player_key
             (),
             (self.query_field, self.results_list, self.load_more_button, getattr(self, 'feed_button', None)),
             (self.live_chat_list, self.live_chat_details_field, getattr(self, 'close_live_chat_button', None)),
@@ -1576,6 +1556,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
             self.clients[platform].set_active(platform == name)
             view.Hide()
         self.hint.Hide()
+        created = name not in self.views
         if name not in self.views:
             view = html2.WebView.New(backend=html2.WebViewBackendEdge)
             self.views[name] = view
@@ -1601,6 +1582,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
             self.content.Add(view, 1, wx.EXPAND)
         elif url:
             self.clients[name].navigate(url, after_load)
+        if url or created:
+            self._reset_player_video(name)
         self.current().Show()
         self._restore_fields()
         self._leave_start_menu()
@@ -1636,7 +1619,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
 
     def _restore_fields(self):
         data = self.platform_data.get(self._active_name, {})
-        self.details_field.ChangeValue(video_details_text(data.get('author'), data.get('description')))
+        self._render_player()
         self._render_comments()
         results = data.get('results', ())
         if results != self._results:
@@ -1653,6 +1636,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
         data = self.platform_data.get(platform, {})
         data.pop('opening_profile', None)
         self._set_search_loading(False)
+        self._player_load_failed(platform)
         if platform == self._active_name:
             self.status(message)
 
@@ -1681,6 +1665,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
             self.platform_data[self._active_name]['is_list_mode'] = False
             self.clients[self._active_name].set_active(True)
             self.clients[self._active_name].navigate(PLATFORM_URLS[self._active_name])
+            self._reset_player_video(self._active_name)
             self.activities.SetSelection(0)
             self.focus_controls()
             self.status('Voltando ao feed do ' + self._active_name + '...')
@@ -1861,6 +1846,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
             # first, then newest to oldest.  Open that sequence as a list.
             self.platform_data[name]['opening_profile'] = True
             self.platform_data[name]['is_list_mode'] = False
+            self._reset_player_video(name)
             self._restore_fields()
             client.set_active(True)
             client.navigate(profile_url, lambda: self.dispatch('collect_search_results', 'profile') if name == self._active_name else None)
@@ -2058,6 +2044,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
         for field in ('author', 'description', 'link', 'comments', 'profile_url'):
             if field in result:
                 data[field] = result[field]
+        apply_player_result(data, action, result)
         active = name == self._active_name
         if name == 'TikTok' and action == 'own_profile':
             if argument in LIBRARY_NAMES and result.get('profile_url'):
@@ -2423,6 +2410,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, wx.Fr
         self.clients[name].set_active(True)
         self.clients[name].navigate(self._results[index].url,
                                     lambda: self.dispatch('play') if name == self._active_name else None)
+        self._reset_player_video(name)
         self.activities.SetSelection(0)
         self.focus_controls()
         self.status('Abrindo vídeo. Ctrl+R volta aos resultados; Ctrl+Home volta ao feed.')
