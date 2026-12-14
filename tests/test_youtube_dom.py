@@ -330,6 +330,46 @@ def post(page, text):
     return page.evaluate("text => window.ytCommand('post_comment', {text})", text)
 
 
+def test_youtube_details_come_from_the_player_when_the_header_is_not_there(page):
+    # The Shorts page of December 2026 before its header is mounted: the tab is
+    # titled "- YouTube" and only the player knows what it is playing.
+    page.evaluate('''() => {
+      document.title = '- YouTube';
+      const player = document.createElement('div');
+      player.id = 'shorts-player';
+      player.className = 'html5-video-player';
+      player.getVideoData = () => ({video_id: 'abc', title: ' O gato  pianista ', author: 'Canal da Ana'});
+      document.body.append(player);
+      player.append(document.getElementById('active'));
+    }''')
+    info = command(page, 'refresh_info')
+    assert (info['author'], info['description']) == ('Canal da Ana', 'O gato pianista')
+
+
+def test_youtube_details_wait_for_the_player_to_know_its_video(page):
+    page.evaluate('''() => {
+      document.title = '- YouTube';
+      const player = document.createElement('div');
+      player.className = 'html5-video-player';
+      window.playing = {title: '', author: ''};
+      player.getVideoData = () => window.playing;
+      document.body.append(player);
+      player.append(document.getElementById('active'));
+      setTimeout(() => { window.playing = {title: 'Receita de bolo', author: 'Bia'}; }, 700);
+    }''')
+    info = command(page, 'refresh_info')
+    assert (info['author'], info['description']) == ('Bia', 'Receita de bolo')
+
+
+def test_youtube_channel_name_repeated_for_its_tooltip_is_read_once(page):
+    page.evaluate('''() => {
+      document.body.insertAdjacentHTML('afterbegin',
+        '<div id="wrap"><ytd-channel-name><span>Movie Cortes</span> <span>Movie Cortes</span></ytd-channel-name></div>');
+      document.getElementById('wrap').append(document.getElementById('active'));
+    }''')
+    assert command(page, 'refresh_info')['author'] == 'Movie Cortes'
+
+
 def test_youtube_comments_carry_the_time_and_likes_the_page_shows(page):
     install_youtube_comments(page)
     page.evaluate('''() => {

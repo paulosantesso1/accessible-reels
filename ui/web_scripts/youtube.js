@@ -130,14 +130,29 @@
             return null;
         };
 
-        let author = query([
+        // YouTube's own player tells the title and the channel of the video it
+        // is playing. It answers before the header is mounted and whatever the
+        // header looks like, so it comes first; the page is the fallback.
+        let playing = {};
+        try {
+            playing = video.closest('.html5-video-player')?.getVideoData?.() || {};
+        } catch (_error) {
+        }
+        const clean = value => (typeof value === 'string' ? value : '').replace(/\s+/g, ' ').trim();
+        // The channel element repeats its name for a tooltip: "Canal Canal".
+        const once = text => {
+            const half = text ? text.slice(0, (text.length - 1) / 2) : '';
+            return half && text === `${half} ${half}` ? half : text;
+        };
+
+        let author = clean(playing.author) || once(query([
             'ytd-channel-name a',
             '[id="channel-name"] a',
             'ytd-channel-name',
             '[id="channel-name"]'
-        ]);
+        ]) || '');
         
-        let description = query([
+        let description = clean(playing.title) || query([
             'ytd-reel-player-header-renderer h2.title',
             'ytd-reel-player-header-renderer .title',
             'ytd-reel-player-header-renderer yt-formatted-string[class*="title"]',
@@ -775,6 +790,15 @@
             return { results: [...collected.values()] };
         }
         else if (action === "author" || action === "description" || action === "copy_link" || action === "refresh_info" || action === "download_link") {
+            if (action === "refresh_info") {
+                // The automatic refresh runs as the page loads: the player can be
+                // there before it knows which video it has. Reading then would
+                // keep "not found" on screen for a video that does have both.
+                const deadline = Date.now() + 3000;
+                while (Date.now() < deadline && activeVideo() && snapshot().author === "Autor não encontrado") {
+                    await sleep(150);
+                }
+            }
             const info = snapshot();
             if (action === "author") {
                 let followStatus = " (Não foi possível verificar se você segue)";
