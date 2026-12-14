@@ -112,9 +112,10 @@ mantenedor. É a única fala de status aceita na abertura.
 | 10 | Salvar | botão | `toggle_favorite` |
 | 11 | Baixar vídeo | botão | `download_video` |
 | 12 | Compartilhar | botão | `copy_link` |
-| 13 | Comentários | botão | `open_comments` |
+| 13 | Ocultar interface | botão | `toggle_interface` |
+| 14 | Comentários | botão | `open_comments` |
 
-Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–13).
+Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–14).
 
 ### Navegação
 
@@ -161,6 +162,11 @@ Seções: **Vídeo** (2–3), **Reprodução** (4–8), **Ações** (9–13).
   "Salvar ou remover dos salvos".
 - O estado confirmado vale para o vídeo em que foi confirmado: ao trocar de
   vídeo, os três nomes voltam ao estado desconhecido.
+- Curtir não espera o primeiro clique: quando o vídeo chega, e quando o botão
+  recebe o foco, o aplicativo pergunta à página se o vídeo já está curtido
+  (leitura fora da fila de comandos, como a da posição). TikTok, Instagram e
+  YouTube respondem; se a página não mostrar o estado, o nome continua "Curtir
+  ou descurtir".
 - Se a rede mudar o estado sozinha, o nome pode ficar desatualizado até a próxima
   ação ou até F5.
 
@@ -195,6 +201,16 @@ continua explicando o motivo, como hoje.
 
 Como hoje: Vídeo anterior e Próximo vídeo não falam nada. O foco fica no botão
 acionado; descrição e autor são atualizados em silêncio.
+
+### Ocultar interface
+
+Pedido depois dos três blocos. O botão troca o painel por uma página vazia, sem
+nenhum controle para percorrer; só os atalhos funcionam. A ação tem um atalho
+próprio e configurável (padrão Alt+O), que oculta e mostra: é a única forma de
+voltar, e Tab e Esc não saem da página vazia. Ao ocultar, o aplicativo anuncia
+"Interface oculta. Alt+O mostra de novo."; ao voltar, "Interface visível.", com
+o foco no controle de onde saiu. A página da rede continua na tela. Uma ação que
+abre outra tela (comentários, pesquisa) mostra essa tela normalmente.
 
 ### Compartilhar
 
