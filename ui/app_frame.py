@@ -22,6 +22,7 @@ from ui.download_controls import DownloadControlsMixin
 from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVAILABLE, comment_time_text,
                                 order_has_data, sort_comments)
 from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_result
+from ui.search_panel import SearchPanelMixin, merge_search_results, search_done_message
 from ui.start_menu import StartMenuMixin
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
 from ui.video_link import parse_video_link
@@ -108,21 +109,6 @@ LIBRARY_NAMES = {'liked': 'curtidos', 'favorites': 'favoritos'}
 LIBRARY_FIRST_BATCH = 50
 LIBRARY_FIRST_WAIT = 25  # seconds to wait for the first batch before opening with what exists
 YOUTUBE_LIKED_URL = 'https://www.youtube.com/playlist?list=LL'
-
-
-def merge_search_results(current, additional):
-    """Append unseen normalized results without changing the current order."""
-    merged = []
-    seen = set()
-    for item in tuple(current or ()) + tuple(additional or ()):
-        url = getattr(item, 'url', None)
-        if not url or url in seen:
-            continue
-        seen.add(url)
-        merged.append(item)
-        if len(merged) >= 50:
-            break
-    return tuple(merged)
 
 
 def _copy_text_to_clipboard(text):
@@ -275,7 +261,7 @@ class ReleaseNotesDialog(wx.Dialog):
         self.notes.SetFocus()
 
 
-class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, PlayerPanelMixin, wx.Frame):
+class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, PlayerPanelMixin, SearchPanelMixin, wx.Frame):
     def __init__(self, *, auto_open=False):
         super().__init__(None, title='Accessible Reels', size=(1180, 850))
         os.environ['WEBVIEW2_USER_DATA_FOLDER'] = str(webview_profile_path())
@@ -375,6 +361,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
 
     def _set_search_loading(self, loading):
         """Show a non-auditory progress indicator for network collection."""
+        self._search_loading = bool(loading)
         self.search_progress_label.Show(loading)
         self.search_progress.Show(loading)
         if loading:
@@ -513,6 +500,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if was_active:
                 self.platform_data[name]['is_list_mode'] = False
                 self.platform_data[name].pop('player_tab', None)
+                self._stop_unopened_library()
                 self.clients[name].navigate(PLATFORM_URLS[name])
                 self._reset_player_video(name)
                 self.status('Atualizando feed do ' + name + '...')
@@ -541,11 +529,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             url=PLATFORM_URLS['TikTok'],
             after_load=lambda: self.dispatch('own_profile', kind)
             if self._active_name == 'TikTok' and not self._closing_app else None,
+            quiet=True,
         )
         if self._active_name != 'TikTok' or 'TikTok' not in self.clients:
             return
         self._reset_library_state('TikTok')
-        self.platform_data['TikTok']['player_tab'] = kind
+        self._await_library('TikTok', kind)
         self.status(f'Procurando seus vídeos {label} no TikTok...')
 
     def _open_youtube_library(self, kind):
@@ -563,11 +552,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             url=YOUTUBE_LIKED_URL,
             after_load=lambda: self._start_library_worker('YouTube', kind, YOUTUBE_LIKED_URL)
             if self._active_name == 'YouTube' and not self._closing_app else None,
+            quiet=True,
         )
         if self._active_name != 'YouTube' or 'YouTube' not in self.clients:
             return
         self._reset_library_state('YouTube')
-        self.platform_data['YouTube']['player_tab'] = kind
+        self._await_library('YouTube', kind)
         self.status('Procurando os Shorts que você curtiu no YouTube...')
 
     def _reset_library_state(self, name):
@@ -1115,7 +1105,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.results_list.Bind(wx.EVT_LISTBOX, self._result_selected)
         self.results_list.Bind(wx.EVT_KEY_DOWN, self._results_key_down)
         sizer.Add(self.results_list, 1, wx.EXPAND | wx.ALL, 5)
-        sizer.Add(wx.StaticText(page, label='Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. Ctrl+R volta à lista. Ctrl+Home volta ao feed.'), 0, wx.ALL, 5)
+        sizer.Add(wx.StaticText(page, label='Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. No vídeo, Esc volta à lista; na lista, Esc volta ao feed.'), 0, wx.ALL, 5)
         self.load_more_button = wx.Button(page, label='Carregar mais resultados')
         self.load_more_button.SetName('Carregar mais resultados da pesquisa')
         self.load_more_button.Bind(wx.EVT_BUTTON, self.load_more_results)
@@ -1465,7 +1455,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 self.focus_controls()
                 return
         focused = wx.Window.FindFocus()
-        if self._player_key(event, focused) is True:
+        if (event.GetKeyCode() == wx.WXK_ESCAPE and not event.HasAnyModifiers()
+                and self._leave_list_video(focused) is True):
+            return
+        if self._player_key(event, focused) is True or self._search_key(event, focused) is True:
             return
         if event.GetKeyCode() == wx.WXK_TAB and not event.ControlDown() and not event.AltDown():
             if self.activities.GetSelection() == 1:
@@ -1641,7 +1634,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
                     else f'{name} aberto. Use os controles ou F6 para entrar na página.')
 
-    def open_network(self, event=None, *, url=None, after_load=None):
+    def open_network(self, event=None, *, url=None, after_load=None, quiet=False):
         if self._closing_app:
             return
         name = self.network.GetStringSelection()
@@ -1668,7 +1661,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             view = html2.WebView.New(backend=html2.WebViewBackendEdge)
             self.views[name] = view
             self.platform_data[name] = {}
-            client = WebViewClient(view, name, lambda n=name: self.loaded(n), lambda message, n=name: self._platform_error(n, message))
+            client = WebViewClient(view, name, lambda n=name: self.loaded(n), lambda message, n=name: self._platform_error(n, message),
+                                   quiet=quiet)
             client.on_live_chat = self._on_live_chat_incoming
             client.on_notice = lambda message, n=name: self.status(message) if n == self._active_name else None
             if url:
@@ -1688,7 +1682,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             client.initialize()
             self.content.Add(view, 1, wx.EXPAND)
         elif url:
-            self.clients[name].navigate(url, after_load)
+            self.clients[name].navigate(url, after_load, quiet=quiet)
         if url or created:
             self._reset_player_video(name)
         self.current().Show()
@@ -1696,7 +1690,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._leave_start_menu()
         self._refresh_session_controls()
         self.panel.Layout()
-        self.status(f'{name} na janela do aplicativo. Use os controles ou F6 para acessar a página.')
+        if not quiet:
+            # Opened to list videos: the caller says what is being loaded instead.
+            self.status(f'{name} na janela do aplicativo. Use os controles ou F6 para acessar a página.')
 
     def open_link(self, event=None):
         with wx.TextEntryDialog(self, 'Cole a URL de um vídeo do TikTok, Reel do Instagram ou Short do YouTube:',
@@ -1715,6 +1711,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if any(client.pending for client in self.clients.values()):
             self.status('Aguarde o comando anterior.')
             return
+        self._stop_unopened_library()
         if getattr(self, '_live_chat_open', False):
             self._close_live_chat(notify=False)
         self.network.SetStringSelection(name)
@@ -1732,6 +1729,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if results != self._results:
             self._results = results
             self.results_list.Set([item.label for item in self._results])
+        self._name_results(data.get('library') or (None if results else data.get('player_tab')))
         if self._results:
             self.results_list.SetSelection(max(0, min(data.get('result_index', 0), len(self._results) - 1)))
         load_more = getattr(self, 'load_more_button', None)
@@ -1754,7 +1752,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if self._pending_page_focus is self.current():
             wx.CallAfter(self._enter_page, self.current())
-        else:
+        elif not (self.clients[platform].after_load and getattr(self, '_search_loading', False) is True):
+            # A search has just said it is running, and will say when it is done.
             self.status(f'{platform} carregado. F6 alterna entre a página e os controles.')
         # The page bridge is ready at this point. Refreshing here, rather than
         # waiting for F5, populates details on the first video that is opened.
@@ -1771,6 +1770,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 self._close_live_chat(notify=False)
             self.platform_data[self._active_name]['is_list_mode'] = False
             self.platform_data[self._active_name].pop('player_tab', None)
+            self._stop_unopened_library()
             self.clients[self._active_name].set_active(True)
             self.clients[self._active_name].navigate(PLATFORM_URLS[self._active_name])
             self._reset_player_video(self._active_name)
@@ -1958,8 +1958,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.platform_data[name]['is_list_mode'] = False
             self._reset_player_video(name)
             self._restore_fields()
+            self._cancel_library()
             client.set_active(True)
-            client.navigate(profile_url, lambda: self.dispatch('collect_search_results', 'profile') if name == self._active_name else None)
+            client.navigate(profile_url, lambda: self.dispatch('collect_search_results', 'profile') if name == self._active_name else None, quiet=True)
             self.status(f'Carregando perfil no {name}...')
             self._set_search_loading(True)
             return
@@ -2179,11 +2180,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             else:
                 normalize = normalize_reel_results
             normalized = normalize(result['results'])
-            if isinstance(argument, dict) and argument.get('mode') == 'more':
-                data['results'] = merge_search_results(data.get('results'), normalized)
-            else:
-                data['results'] = normalized
-                data['result_index'] = 0
+            data['results'] = normalized
+            data['result_index'] = 0
         if active:
             self._restore_fields()
         if name == 'TikTok' and action == 'read_follow_status':
@@ -2314,7 +2312,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 self.activities.SetSelection(2)
                 if self._results:
                     self.results_list.SetFocus()
-                    message = f'Carregamento concluído. {len(self._results)} vídeos na lista. Selecione um e pressione Enter para abrir.'
+                    message = search_done_message(len(self._results))
                 else:
                     self.query_field.SetFocus()
                     message = 'Nenhum vídeo encontrado. Verifique sua pesquisa ou se a plataforma pede login (F6).'
@@ -2449,7 +2447,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if self.clients[name].pending:
             self.status('Aguarde o comando anterior.')
             return
-        self.platform_data[name].pop('opening_profile', None)
+        for key in ('opening_profile', 'library', 'player_tab'):
+            self.platform_data[name].pop(key, None)
+        self._cancel_library()
         if name == 'TikTok':
             url = search_url(query)
         elif name == 'YouTube':
@@ -2468,36 +2468,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             list(instagram_fallback_queries(query)) if name == 'Instagram' else []
         )
         self._restore_fields()
-        self.clients[name].set_active(True)
-        self.clients[name].navigate(url, lambda: self.dispatch('collect_search_results') if name == self._active_name else None)
-        self.status('Carregando pesquisa no ' + name + '...')
+        self.platform_data[name]['is_list_mode'] = False
+        # The video on screen stops: the results come from a page of their own.
+        self.clients[name].set_active(False)
+        if not self._start_search_worker(name, url):
+            self._search_on_page(name, url)
         self._set_search_loading(True)
-
-    def load_more_results(self, event=None):
-        """Return to the saved query and append its next visible result batch."""
-        name = self._active_name
-        data = self.platform_data.get(name, {})
-        url = data.get('search_url')
-        client = self.clients.get(name)
-        if not url or not client:
-            self.status('Faça uma pesquisa antes de carregar mais resultados.')
-            return
-        if client.pending:
-            self.status('Aguarde o comando anterior.')
-            return
-        if len(data.get('results', ())) >= 50:
-            self.status('A lista já contém o máximo de 50 resultados.')
-            return
-        data['is_list_mode'] = False
-        client.set_active(True)
-        client.navigate(
-            url,
-            lambda: self.dispatch('collect_search_results', {'mode': 'more'})
-            if name == self._active_name else None,
-        )
-        self.activities.SetSelection(2)
-        self._set_search_loading(True)
-        self.status('Carregando mais resultados...')
+        self.status(f'Pesquisando {query} no {name}. A lista abre quando os resultados chegarem.')
 
     def _try_instagram_search_fallback(self, data):
         fallbacks = data.get('instagram_search_fallbacks', [])
@@ -2512,6 +2489,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.clients['Instagram'].navigate(
             url, lambda: self.dispatch('collect_search_results')
             if self._active_name == 'Instagram' else None,
+            quiet=True,
         )
         self.status(f'Não houve resultado para a frase inteira. Tentando no Instagram: {query}.')
         return True
@@ -2536,7 +2514,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._reset_player_video(name)
         self.activities.SetSelection(0)
         self.focus_controls()
-        self.status(f'Abrindo vídeo. Ctrl+R volta aos resultados; {self._feed_shortcut()} volta ao feed.')
+        self.status(f'Abrindo vídeo. Esc volta aos resultados; {self._feed_shortcut()} volta ao feed.')
 
     def _closing(self, event):
         self._closing_app = True

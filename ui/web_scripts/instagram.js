@@ -511,7 +511,7 @@
     if (!state()) throw new Error(`O Instagram reverteu ${name}.`);
     return {state: !before};
   }
-  function collectSearchResults() {
+  function collectSearchResults(max = 50) {
     const results = [];
     const seen = new Set();
     // Search cards can be mounted outside <main> while Instagram replaces the
@@ -525,9 +525,28 @@
       const description = clean(image?.alt || anchor.getAttribute("aria-label") || anchor.textContent);
       results.push({url, author: "Instagram", description: description && !/^reel$/i.test(description) ?
         description : `Resultado ${results.length + 1}; abra para ler autor e descrição`});
-      if (results.length >= 50) break;
+      if (results.length >= max) break;
     }
     return {results};
+  }
+  async function searchStep(argument) {
+    if (/\/accounts\//.test(location.pathname)) throw new Error(noVideoMessage());
+    const step = await globalThis.__accessibleSearchStep({
+      ...argument,
+      // Cards already read keep their number; only new ones are counted on.
+      read: offset => collectSearchResults(Infinity).results
+        .filter(item => !globalThis.__accessibleSearch.items.has(item.url))
+        .map((item, index) => ({...item, description: item.description.replace(
+          /^Resultado \d+; abra/, `Resultado ${offset + index + 1}; abra`)})),
+      advance: () => window.scrollTo(0, document.documentElement.scrollHeight)
+    });
+    const state = globalThis.__accessibleSearch;
+    if (!state.enriched && step.results.length) {
+      state.enriched = true;
+      step.results = await enrichSearchResults(step.results);
+      for (const item of step.results) state.items.set(item.url, item);
+    }
+    return step;
   }
   function resultMetadata(html) {
     const document = new DOMParser().parseFromString(html, "text/html");
@@ -571,6 +590,7 @@
   async function execute(action, argument) {
     await audioReady;
     if (action === "diagnostics") return {message: `Instagram conectado; ${document.querySelectorAll("video").length} vídeo(s); Reel ativo ${activeVideo() ? "sim" : "não"}.`};
+    if (action === "search_step") return searchStep(argument);
     if (action === "collect_search_results") {
       const deadline = Date.now() + 12000;
       const collected = new Map();
@@ -578,8 +598,7 @@
       let lastGrowthAt = 0;
       let profileScrolls = 0;
       const collectingProfile = argument === "profile";
-      const collectingMore = argument?.mode === "more";
-      const requiredSearchScrolls = collectingMore ? 12 : 8;
+      const requiredSearchScrolls = 8;
       do {
         const result = collectSearchResults();
         const before = collected.size;

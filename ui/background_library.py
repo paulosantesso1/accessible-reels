@@ -18,6 +18,9 @@ class BackgroundLibrary:
     the visible player can open videos while the rest of the list keeps loading.
     """
 
+    action = 'library_step'
+    exact_url = True
+
     def __init__(self, parent, kind, profile_url, on_update, on_error, platform='TikTok'):
         self.kind = kind
         self.platform = platform
@@ -40,8 +43,9 @@ class BackgroundLibrary:
     def start(self):
         self.client.target_url = self.profile_url
         self.client.after_load = self.loaded
-        self.client._after_load_expected_url = self.profile_url
-        self.client._after_load_unexpected = self.redirected
+        if self.exact_url:
+            self.client._after_load_expected_url = self.profile_url
+            self.client._after_load_unexpected = self.redirected
         self.timer = wx.CallLater(TOTAL_TIMEOUT_MS, self.failed, 'O carregamento demorou demais.')
         if not self.view.Create(self.host, size=(1000, 800)):
             self.failed('Não foi possível abrir a página do perfil.')
@@ -73,7 +77,10 @@ class BackgroundLibrary:
     def _step(self):
         if self.done:
             return
-        self.client.execute('library_step', self.kind, self._stepped)
+        self.client.execute(self.action, self._argument(), self._stepped)
+
+    def _argument(self):
+        return self.kind
 
     def _stepped(self, result):
         if self.done:
@@ -84,9 +91,12 @@ class BackgroundLibrary:
         finished = bool(result.get('done'))
         self.on_update(self, result.get('results') or [], finished)
         if finished:
-            self.close()
+            self._finished()
         else:
             wx.CallLater(STEP_PAUSE_MS, self._step)
+
+    def _finished(self):
+        self.close()
 
     def redirected(self, url):
         self.failed('O TikTok redirecionou a página. Verifique o login (F6) e tente de novo.')
@@ -108,3 +118,43 @@ class BackgroundLibrary:
         self.client.close()
         # Destroying the document cancels any pending script.
         wx.CallAfter(self.host.Destroy)
+
+
+class BackgroundSearch(BackgroundLibrary):
+    """Reads a search in the same short steps, and waits for a request for more.
+
+    A search has no end, so it stops at a limit. The page stays open there: more
+    results go on from the last one instead of scrolling it all again.
+    """
+
+    action = 'search_step'
+    # The site rewrites the address of a search; a login page is told by the script.
+    exact_url = False
+
+    def __init__(self, parent, url, limit, on_update, on_error, platform, shown=0):
+        super().__init__(parent, 'search', url, on_update, on_error, platform)
+        self.limit = limit
+        self.busy = True
+        # How many results the list already had when this batch was asked for.
+        self.shown = shown
+        self._resume = False
+
+    def _argument(self):
+        resume, self._resume = self._resume, False
+        return {'limit': self.limit, 'resume': resume}
+
+    def _stepped(self, result):
+        if result.get('done'):
+            self.busy = False
+        super()._stepped(result)
+
+    def _finished(self):
+        if self.timer:
+            self.timer.Stop()
+            self.timer = None
+
+    def more(self, limit, shown):
+        self.limit, self.shown = limit, shown
+        self.busy = self._resume = True
+        self.timer = wx.CallLater(TOTAL_TIMEOUT_MS, self.failed, 'O carregamento demorou demais.')
+        self._step()

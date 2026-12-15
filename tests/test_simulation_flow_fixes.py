@@ -259,8 +259,8 @@ class TestSearchQueryLengthValidation:
 
         MainFrame.search(frame)
 
-        frame.clients[platform].navigate.assert_called_once()
-        nav_url = frame.clients[platform].navigate.call_args.args[0]
+        frame._start_search_worker.assert_called_once()
+        nav_url = frame._start_search_worker.call_args.args[1]
         if platform == "TikTok":
             assert "https://www.tiktok.com/search/video?q=futebol+ao+vivo" == nav_url
         elif platform == "YouTube":
@@ -570,7 +570,7 @@ class TestSimulationFlowIntegration:
         frame.query_field.GetValue.return_value = "react e python"
         MainFrame.search(frame)
 
-        nav_url = frame.clients["TikTok"].navigate.call_args.args[0]
+        nav_url = frame._start_search_worker.call_args.args[1]
         assert nav_url == "https://www.tiktok.com/search/video?q=react+e+python"
 
         # 2. Simulação de resposta da rede com itens

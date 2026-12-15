@@ -538,8 +538,45 @@
         return {results, library: kind, done, scanned: state.seen.size};
     }
 
+    function listedShorts(max = 50) {
+        const results = [];
+        const seen = new Set();
+        // Current Shorts cards may use relative or absolute links.
+        const anchors = document.querySelectorAll('a[href]');
+        for (const anchor of anchors) {
+            let url;
+            try { url = new URL(anchor.href, location.href); } catch (e) { continue; }
+            const match = url.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{11})/);
+            if (!match || seen.has(match[1])) continue;
+            seen.add(match[1]);
+            
+            const container = anchor.closest('ytd-video-renderer, ytd-reel-item-renderer, ytd-rich-item-renderer, ytd-rich-grid-media, ytd-compact-video-renderer, ytm-shorts-lockup-view-model') || anchor.parentElement;
+            const titleEl = container && (container.querySelector('#video-title') || container.querySelector('.title') || container.querySelector('[id="video-title"]') || container.querySelector('h3 a[title]'));
+            const authorEl = container && (container.querySelector('ytd-channel-name') || container.querySelector('.ytd-channel-name') || container.querySelector('#channel-name'));
+            
+            const titleStr = titleEl ? (titleEl.getAttribute('title') || titleEl.innerText || titleEl.textContent || "").trim() : "";
+            const authorStr = authorEl ? (authorEl.innerText || authorEl.textContent || "").trim() : "";
+            const descFallback = anchor.getAttribute('title') || anchor.getAttribute('aria-label') || "";
+            
+            results.push({
+                url: `https://www.youtube.com/shorts/${match[1]}`,
+                author: authorStr,
+                description: titleStr || descFallback || "Sem título"
+            });
+            if (results.length >= max) break;
+        }
+        return results;
+    }
+
     async function execute(action, argument) {
         if (action === "library_step") return libraryStep(argument);
+        if (action === "search_step") {
+            return globalThis.__accessibleSearchStep({
+                ...argument,
+                read: () => listedShorts(Infinity),
+                advance: () => window.scrollTo(0, document.documentElement.scrollHeight)
+            });
+        }
         if (action === "play" || action === "toggle") {
             let video = activeVideo();
             if (action === "play") {
@@ -742,35 +779,9 @@
             let lastGrowthAt = 0;
             let profileScrolls = 0;
             const collectingProfile = argument === "profile";
-            const collectingMore = argument?.mode === "more";
-            const requiredSearchScrolls = collectingMore ? 12 : 8;
+            const requiredSearchScrolls = 8;
             do {
-                const results = [];
-                const seen = new Set();
-                // Current Shorts cards may use relative or absolute links.
-                const anchors = document.querySelectorAll('a[href]');
-                for (const anchor of anchors) {
-                    let url;
-                    try { url = new URL(anchor.href, location.href); } catch (e) { continue; }
-                    const match = url.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{11})/);
-                    if (!match || seen.has(match[1])) continue;
-                    seen.add(match[1]);
-                    
-                    const container = anchor.closest('ytd-video-renderer, ytd-reel-item-renderer, ytd-rich-item-renderer, ytd-rich-grid-media, ytd-compact-video-renderer, ytm-shorts-lockup-view-model') || anchor.parentElement;
-                    const titleEl = container && (container.querySelector('#video-title') || container.querySelector('.title') || container.querySelector('[id="video-title"]') || container.querySelector('h3 a[title]'));
-                    const authorEl = container && (container.querySelector('ytd-channel-name') || container.querySelector('.ytd-channel-name') || container.querySelector('#channel-name'));
-                    
-                    const titleStr = titleEl ? (titleEl.getAttribute('title') || titleEl.innerText || titleEl.textContent || "").trim() : "";
-                    const authorStr = authorEl ? (authorEl.innerText || authorEl.textContent || "").trim() : "";
-                    const descFallback = anchor.getAttribute('title') || anchor.getAttribute('aria-label') || "";
-                    
-                    results.push({
-                        url: `https://www.youtube.com/shorts/${match[1]}`,
-                        author: authorStr,
-                        description: titleStr || descFallback || "Sem título"
-                    });
-                    if (results.length >= 50) break;
-                }
+                const results = listedShorts();
                 const before = collected.size;
                 for (const item of results) collected.set(item.url, item);
                 const now = Date.now();

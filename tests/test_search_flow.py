@@ -148,24 +148,21 @@ def test_more_search_results_are_appended_without_reordering_existing_items():
     ('Instagram', 'https://www.instagram.com/explore/search/keyword/?q=gatos'),
     ('YouTube', 'https://www.youtube.com/results?search_query=gatos&sp=EgIYAQ%253D%253D'),
 ])
-def test_load_more_returns_to_saved_query_and_collects_an_additional_batch(platform, search_url):
+def test_load_more_reads_another_batch_of_the_saved_query(platform, search_url):
     first = SearchResult('https://example.com/1', 'creator', 'Primeiro')
     frame = mock_frame()
     frame._active_name = platform
-    frame.platform_data = {platform: {
-        'results': (first,), 'is_list_mode': True,
-        'search_url': search_url,
-    }}
+    frame.platform_data = {platform: {'results': (first,), 'is_list_mode': True, 'search_url': search_url}}
     client = Mock(pending=None)
     frame.clients = {platform: client}
+    # The page of the last search was closed: a new one starts after the list.
+    frame._library_worker = None
 
     MainFrame.load_more_results(frame)
 
     assert frame.platform_data[platform]['results'] == (first,)
-    assert frame.platform_data[platform]['is_list_mode'] is False
-    assert client.navigate.call_args.args[0] == search_url
-    client.navigate.call_args.args[1]()
-    frame.dispatch.assert_called_once_with('collect_search_results', {'mode': 'more'})
+    frame._start_search_worker.assert_called_once_with(platform, search_url, 151, 1)
+    client.navigate.assert_not_called()
     frame._set_search_loading.assert_called_once_with(True)
 
 
@@ -503,7 +500,7 @@ def test_youtube_search_uses_the_shorts_only_filter():
 
     MainFrame.search(frame)
 
-    url = frame.clients['YouTube'].navigate.call_args.args[0]
+    url = frame._start_search_worker.call_args.args[1]
     assert url == 'https://www.youtube.com/results?search_query=curiosidade+hist%C3%B3rica&sp=EgIYAQ%253D%253D'
 
 
@@ -517,7 +514,7 @@ def test_kwai_search_opens_the_discover_page_for_the_query():
 
     MainFrame.search(frame)
 
-    url = frame.clients['Kwai'].navigate.call_args.args[0]
+    url = frame._start_search_worker.call_args.args[1]
     assert url == 'https://www.kwai.com/discover/p%C3%A3o%20de%20queijo%2Ff%C3%A1cil'
     assert frame.platform_data['Kwai']['search_url'] == url
 

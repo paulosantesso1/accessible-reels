@@ -257,6 +257,36 @@ pesquisa que já existe (o mesmo que Alt+E), com o foco no campo, e diz
 "Pesquise aqui: digite o que procura e pressione Enter." O atalho continua sem
 essa fala, como sempre foi. O item de pesquisa saiu do menu **Ações** da barra.
 
+Enter no campo anuncia "Pesquisando ... A lista abre quando os resultados
+chegarem." O aviso de página carregada não é dito nesse intervalo, para não
+cobrir esse. O vídeo da tela para, e uma página oculta e silenciosa lê a pesquisa,
+como nos curtidos, nas quatro redes. A lista abre com os primeiros 20 resultados
+(ou com o que houver depois de 10 segundos), recebe o foco e o aplicativo diz
+"20 primeiros resultados. O restante carrega sozinho...". O restante entra no fim
+da lista em silêncio, sem mover o foco nem a seleção, até 150. No fim, uma fala
+só: "Pesquisa concluída. N resultados." se a rede acabou antes, ou o total.
+
+Como uma pesquisa não tem fim, "Carregar mais resultados" continua: traz mais 150
+a partir do último, na mesma página oculta, e diz quantos são novos. Enquanto a
+lista ainda carrega, ele responde "A lista ainda está carregando." Se a página
+oculta não achar nada (login, verificação), a pesquisa é refeita na página
+visível, onde F6 alcança o que a rede pede.
+
+A tela se percorre como o Player: setas para cima e para baixo andam entre campo,
+lista e botões, e Enter aciona o botão. A lista fica com as setas até a primeira
+ou a última linha; depois da última, a seta para baixo chega a "Carregar mais
+resultados". Num vídeo aberto por uma lista, Esc volta a ela, como Ctrl+R.
+
+Curtidos e favoritos usam a mesma tela e as mesmas teclas. O foco vai para a lista
+assim que o carregamento começa, e o nome dela diz o que mostra ("Vídeos
+curtidos", "Vídeos favoritos" ou "Resultados da pesquisa"). O restante dessas
+listas carrega sozinho, sem o botão de carregar mais. Sair antes de a lista abrir
+desiste dela.
+
+Uma página aberta só para listar vídeos (pesquisa, carregar mais, perfil, curtidos
+e favoritos) não toca nada, desde o primeiro instante. O silêncio acaba quando a
+pessoa abre um vídeo, pede para reproduzir ou entra na página com F6.
+
 ### Ocultar interface
 
 Pedido depois dos três blocos. O botão, abaixo de Pesquisar, troca o painel por uma página vazia, sem

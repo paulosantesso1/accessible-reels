@@ -3,6 +3,7 @@ from __future__ import annotations
 import wx
 
 from ui.player_panel import PlayerPanelMixin
+from ui.search_panel import SearchPanelMixin
 import pytest
 from unittest.mock import Mock, patch
 from pathlib import Path
@@ -181,6 +182,7 @@ def test_global_tab_hook_keeps_comment_navigation_out_of_the_webview():
     # The real Player handler: it must leave keys of the other screens alone.
     frame._player_actions = {}
     frame._player_key = lambda event, focused: PlayerPanelMixin._player_key(frame, event, focused)
+    frame._search_key = lambda event, focused: SearchPanelMixin._search_key(frame, event, focused)
     event = Mock()
     event.GetKeyCode.return_value = wx.WXK_TAB
     event.ControlDown.return_value = False

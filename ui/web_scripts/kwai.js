@@ -174,9 +174,9 @@
         }
     }
 
-    async function collectResults(argument) {
-        // Cada rolagem traz uns 10 vídeos a mais; "carregar mais" rola mais vezes.
-        const wantedScrolls = argument && argument.mode === 'more' ? 4 : 2;
+    async function collectResults() {
+        // Cada rolagem traz uns 10 vídeos a mais.
+        const wantedScrolls = 2;
         const deadline = Date.now() + 12000;
         const collected = new Map();
         let scrolls = 0, lastGrowth = 0;
@@ -382,7 +382,10 @@
             return { position: video.currentTime };
         }
         if (action === 'copy_link') { return { link: video ? details(video).link : location.href }; }
-        if (action === 'collect_search_results') return collectResults(argument);
+        if (action === 'collect_search_results') return collectResults();
+        if (action === 'search_step') {
+            return globalThis.__accessibleSearchStep({ ...argument, read: listedResults, advance: loadMoreResults });
+        }
         if (action === 'comments') {
             if (!video) throw new Error('Vídeo não encontrado.');
             return readComments(video);

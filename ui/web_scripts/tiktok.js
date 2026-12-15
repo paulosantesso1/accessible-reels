@@ -1154,7 +1154,7 @@
     };
   }
 
-  function collectSearchResults() {
+  function collectSearchResults(max = 50) {
     const results = [];
     const seen = new Set();
     for (const anchor of document.querySelectorAll("a[href*='/video/']")) {
@@ -1180,7 +1180,7 @@
         author: decodeURIComponent(author),
         description
       });
-      if (results.length >= 50) break;
+      if (results.length >= max) break;
     }
     return {results};
   }
@@ -1791,6 +1791,18 @@
   async function execute(action, argument) {
     if (action === "own_profile") return ownProfile();
     if (action === "library_step") return libraryStep(argument);
+    if (action === "search_step") {
+      if (/\/login/.test(location.pathname)) throw new Error("Faça login no TikTok pela página (F6).");
+      return globalThis.__accessibleSearchStep({
+        ...argument,
+        read: () => collectSearchResults(Infinity).results,
+        advance: () => {
+          // More cards load only when the last row reaches the viewport.
+          [...document.querySelectorAll("a[href*='/video/']")].pop()?.scrollIntoView({block: "end"});
+          window.scrollBy(0, window.innerHeight);
+        }
+      });
+    }
     // The top-level page can finish loading before TikTok mounts the first
     // video. Both explicit playback and the automatic details refresh run at
     // that boundary, so give the player time to appear instead of reporting a
@@ -1817,8 +1829,7 @@
       let lastGrowthAt = 0;
       let profileScrolls = 0;
       const collectingProfile = argument === "profile";
-      const collectingMore = argument?.mode === "more";
-      const requiredSearchScrolls = collectingMore ? 12 : 8;
+      const requiredSearchScrolls = 8;
       do {
         const result = collectSearchResults();
         const before = collected.size;

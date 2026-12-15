@@ -21,7 +21,7 @@ PLATFORM_URLS = {'TikTok': 'https://www.tiktok.com/foryou', 'Instagram': 'https:
 ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description', 'copy_link',
            'refresh_info', 'volume_up', 'volume_down', 'speed_up', 'speed_down', 'toggle_mute', 'comments',
            'close_comments', 'toggle_like', 'toggle_favorite', 'toggle_follow', 'not_interested',
-           'profile_follow', 'collect_search_results', 'download_link', 'diagnostics', 'own_profile', 'library_step',
+           'profile_follow', 'collect_search_results', 'download_link', 'diagnostics', 'own_profile', 'library_step', 'search_step',
            'post_comment', 'toggle_live_chat', 'read_live_chat'}
 # Clicks and key presses a page may ask for in one command. Replying opens the
 # comments, may expand two threads, then presses Responder, the field, Publicar
@@ -95,6 +95,16 @@ def same_page_target(url, expected_url):
         return False
 
 
+# The first document of a new view has no storage to read: it starts quiet until
+# the app writes the choice there.
+QUIET_START = """try {
+  if (window === top && sessionStorage.getItem('accessible-reels-quiet') === null)
+    sessionStorage.setItem('accessible-reels-quiet', '1');
+} catch (_) {}"""
+# Asking for playback or for another video ends the silence of a listing page.
+PLAYBACK_ACTIONS = {'play', 'toggle', 'next', 'previous'}
+
+
 def scripts_for(platform):
     root = Path(__file__).with_name('web_scripts')
     if platform == 'TikTok':
@@ -111,9 +121,12 @@ def scripts_for(platform):
 
 
 class WebViewClient:
-    def __init__(self, view, platform, on_loaded, on_error, *, prelude='', before_load=None):
+    def __init__(self, view, platform, on_loaded, on_error, *, prelude='', before_load=None, quiet=False):
         self.view, self.platform = view, platform
-        self.prelude = prelude
+        self.prelude = QUIET_START + '\n' + prelude if quiet else prelude
+        # Whether this page was opened only to list videos, and so must not play.
+        self.quiet = quiet
+        self._quiet_used = quiet
         self.before_load = before_load
         self.on_loaded, self.on_error = on_loaded, on_error
         self.generation = 0
@@ -271,6 +284,8 @@ class WebViewClient:
             if self.ready:
                 self._stop_abort_watch()
                 self.set_active(self.active)
+                if self._quiet_used:
+                    self._write_quiet(apply=True)
                 if not was_ready:
                     self.on_loaded()
                 self._retry_url = None
@@ -363,11 +378,16 @@ class WebViewClient:
             return
         self.on_error('A plataforma recusou carregar esta página. Tente outro resultado ou recarregue.')
 
-    def navigate(self, url, after_load=None, *, expected_url=None, on_unexpected=None):
+    def navigate(self, url, after_load=None, *, expected_url=None, on_unexpected=None, quiet=False):
         if not belongs_to_platform(url, self.platform):
             platform, url = parse_video_link(url)
             if platform != self.platform:
                 raise ValueError('Destino não pertence à rede selecionada.')
+        self.quiet = quiet
+        self._quiet_used = self._quiet_used or quiet
+        if self._quiet_used:
+            # The page being left is only ever silenced, never woken up, here.
+            self._write_quiet(apply=quiet)
         # Invalidate old callbacks immediately, before the native navigation event.
         self.generation += 1
         self.ready = False
@@ -391,6 +411,21 @@ class WebViewClient:
         self.active = active
         if self.alive and self.ready:
             self.view.RunScriptAsync(f'window.__accessibleSetActive?.({json.dumps(active)});')
+
+    def _write_quiet(self, apply):
+        if not self.alive or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
+            return
+        value = int(self.quiet)
+        script = f"try {{ sessionStorage.setItem('accessible-reels-quiet', '{value}'); }} catch (_) {{}}"
+        if apply:
+            script += f" window.__accessibleSetQuiet?.({json.dumps(self.quiet)});"
+        self.view.RunScriptAsync(script)
+
+    def end_quiet(self):
+        """Let the page play again: the user asked for a video or went into the page."""
+        if self.quiet:
+            self.quiet = False
+            self._write_quiet(apply=True)
 
     def pause_media(self):
         """Pause the page without marking the platform inactive, so its commands keep working."""
@@ -427,6 +462,8 @@ class WebViewClient:
             return
         if action not in ACTIONS:
             raise ValueError('Comando desconhecido')
+        if action in PLAYBACK_ACTIONS:
+            self.end_quiet()
         token = uuid.uuid4().hex
         generation = self.generation
         self.pending = {'token':token, 'callback':callback, 'clicks':set(), 'action':action}

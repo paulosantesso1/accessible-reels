@@ -1,0 +1,295 @@
+"""The search screen announces each step and is walked like the Player."""
+import time
+from unittest.mock import Mock, patch
+
+import pytest
+import wx
+
+from tiktok.search import SearchResult
+from ui.app_frame import MainFrame
+from ui.search_panel import SearchPanelMixin, search_done_message
+
+FIRST = SearchResult('https://www.tiktok.com/@a/video/1', '@a', 'Primeiro')
+SECOND = SearchResult('https://www.tiktok.com/@b/video/2', '@b', 'Segundo')
+
+
+def key_event(code, modifiers=False):
+    event = Mock()
+    event.GetKeyCode.return_value = code
+    event.HasAnyModifiers.return_value = modifiers
+    return event
+
+
+class Host(SearchPanelMixin, wx.Frame):
+    """The real controls, in a window that is never shown."""
+
+    def __init__(self):
+        super().__init__(None)
+        self._active_name = 'TikTok'
+        self.platform_data = {'TikTok': {}}
+        self.activities = Mock(GetSelection=Mock(return_value=2))
+        self.query_field = wx.TextCtrl(self)
+        self.results_list = wx.ListBox(self, choices=['um', 'dois', 'três'])
+        self.load_more_button = wx.Button(self, label='Carregar mais resultados')
+        self.feed_button = wx.Button(self, label='Voltar ao feed')
+        self.load_more_results, self.home, self.return_to_results = Mock(), Mock(), Mock()
+        self.view = object()
+        self.focused = []
+        for control in (self.query_field, self.results_list, self.load_more_button, self.feed_button):
+            control.SetFocus = lambda c=control: self.focused.append(c)
+
+    def current(self):
+        return self.view
+
+
+@pytest.fixture
+def host():
+    app = wx.App(clearSigInt=False)
+    frame = Host()
+    yield frame
+    frame.Destroy()
+    app.Destroy()
+
+
+def test_down_walks_from_the_field_to_the_load_more_button(host):
+    assert host._search_key(key_event(wx.WXK_DOWN), host.query_field) is True
+    host.results_list.SetSelection(1)
+    assert host._search_key(key_event(wx.WXK_DOWN), host.results_list) is False  # the list moves by itself
+    host.results_list.SetSelection(2)
+    assert host._search_key(key_event(wx.WXK_DOWN), host.results_list) is True
+    assert host._search_key(key_event(wx.WXK_DOWN), host.load_more_button) is True
+    assert host._search_key(key_event(wx.WXK_DOWN), host.feed_button) is True  # stops at the end
+    assert host.focused == [host.results_list, host.load_more_button, host.feed_button]
+
+
+def test_up_leaves_the_list_only_from_its_first_item(host):
+    host.results_list.SetSelection(1)
+    assert host._search_key(key_event(wx.WXK_UP), host.results_list) is False
+    host.results_list.SetSelection(0)
+    assert host._search_key(key_event(wx.WXK_UP), host.results_list) is True
+    assert host.focused == [host.query_field]
+
+
+def test_arrows_go_past_an_empty_list_and_a_disabled_button(host):
+    host.results_list.Clear()
+    host.load_more_button.Disable()
+    host._search_key(key_event(wx.WXK_DOWN), host.query_field)
+    host._search_key(key_event(wx.WXK_UP), host.feed_button)
+    assert host.focused == [host.feed_button, host.query_field]
+
+
+def test_enter_runs_the_buttons_and_is_left_to_the_field(host):
+    assert host._search_key(key_event(wx.WXK_RETURN), host.load_more_button) is True
+    host.load_more_results.assert_called_once_with()
+    assert host._search_key(key_event(wx.WXK_RETURN), host.feed_button) is True
+    host.home.assert_called_once_with()
+    assert host._search_key(key_event(wx.WXK_RETURN), host.query_field) is False
+
+
+def test_typing_shortcuts_and_other_screens_are_not_taken(host):
+    assert host._search_key(key_event(wx.WXK_LEFT), host.query_field) is False
+    assert host._search_key(key_event(wx.WXK_DOWN, modifiers=True), host.query_field) is False
+    assert host._search_key(key_event(wx.WXK_LEFT), host.load_more_button) is True
+    host.activities.GetSelection.return_value = 0
+    assert host._search_key(key_event(wx.WXK_DOWN), host.query_field) is False
+    assert host.focused == []
+
+
+@pytest.mark.parametrize('page, data, leaves', [
+    (0, {'is_list_mode': True, 'results': (FIRST,)}, True),
+    (0, {'is_list_mode': False, 'results': (FIRST,)}, False),
+    (0, {}, False),
+    (2, {'is_list_mode': True, 'results': (FIRST,)}, False),
+])
+def test_esc_leaves_only_a_video_opened_from_a_list(host, page, data, leaves):
+    host.activities.GetSelection.return_value = page
+    host.platform_data['TikTok'] = data
+    assert host._leave_list_video(host.query_field) is leaves
+    assert host.return_to_results.called is leaves
+
+
+def test_esc_inside_the_network_page_stays_with_the_page(host):
+    host.activities.GetSelection.return_value = 0
+    host.platform_data['TikTok'] = {'is_list_mode': True, 'results': (FIRST,)}
+    assert host._leave_list_video(host.view) is False
+
+
+def test_window_key_hook_takes_esc_back_to_the_list():
+    frame = Mock(start_menu_page=4, hidden_page=5)
+    frame.activities.GetSelection.return_value = 0
+    frame._leave_list_video.return_value = True
+    event = key_event(wx.WXK_ESCAPE)
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=None):
+        MainFrame._plain_shortcuts(frame, event)
+    frame._leave_list_video.assert_called_once()
+    event.Skip.assert_not_called()
+
+
+def test_done_messages_count_the_results():
+    assert search_done_message(1).startswith('Pesquisa concluída. 1 resultado.')
+    assert search_done_message(12).startswith('Pesquisa concluída. 12 resultados.')
+    assert search_done_message(20, 8) == '8 resultados novos no fim da lista. Total: 20.'
+    assert search_done_message(13, 1) == '1 resultado novo no fim da lista. Total: 13.'
+    assert search_done_message(12, 0) == 'Nenhum resultado novo. A lista continua com 12.'
+
+
+def test_enter_announces_the_search_before_the_page_loads():
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {}}, clients={'TikTok': Mock(pending=None)})
+    frame.query_field.GetValue.return_value = ' gatos '
+    MainFrame.search(frame)
+    frame.status.assert_called_once_with(
+        'Pesquisando gatos no TikTok. A lista abre quando os resultados chegarem.')
+    frame._set_search_loading.assert_called_once_with(True)
+
+
+@pytest.mark.parametrize('loading, after_load, spoken', [(True, Mock(), False), (False, Mock(), True), (True, None, True)])
+def test_the_page_loading_does_not_talk_over_a_running_search(loading, after_load, spoken):
+    frame = Mock(_active_name='TikTok', _closing_app=False, _pending_page_focus=None, _search_loading=loading,
+                 clients={'TikTok': Mock(active=True, after_load=after_load)})
+    MainFrame.loaded(frame, 'TikTok')
+    assert frame.status.called is spoken
+
+
+@pytest.mark.parametrize('argument, before, message', [
+    (None, (), 'Pesquisa concluída. 2 resultados. Use as setas para escolher e Enter para abrir.'),
+])
+def test_results_open_the_list_and_are_announced(argument, before, message):
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {'results': before}}, clients={'TikTok': Mock()})
+    frame._restore_fields.side_effect = lambda: setattr(frame, '_results', frame.platform_data['TikTok']['results'])
+    raw = [{'url': item.url, 'author': item.author, 'description': item.description} for item in (FIRST, SECOND)]
+    MainFrame._result(frame, 'TikTok', 'collect_search_results', argument, {'ok': True, 'results': raw})
+    frame.activities.SetSelection.assert_called_once_with(2)
+    frame.results_list.SetFocus.assert_called_once_with()
+    frame.status.assert_called_once_with(message)
+
+
+# The search is read on a hidden page; each growth of the list reaches _search_update.
+
+def raw(count, start=1):
+    return [{'url': f'https://www.tiktok.com/@a/video/{i}', 'author': '@a', 'description': f'Vídeo {i}'}
+            for i in range(start, start + count)]
+
+
+def search_frame(results=(), active='TikTok'):
+    worker = Mock(limit=150, shown=len(results), created=time.monotonic())
+    frame = Mock(_active_name=active, _closing_app=False, _library_worker=worker,
+                 platform_data={'TikTok': {'results': tuple(results), 'search_url': 'https://www.tiktok.com/search'}})
+    return frame, worker
+
+
+def test_the_list_waits_for_the_first_twenty_results():
+    frame, worker = search_frame()
+    MainFrame._search_update(frame, worker, 'TikTok', raw(5), False)
+    frame._show_library_results.assert_not_called()
+    frame.status.assert_not_called()
+    frame.SetStatusText.assert_called_once_with('Pesquisando no TikTok: 5 resultados...')
+
+
+def test_the_list_opens_with_the_first_results_and_keeps_loading():
+    frame, worker = search_frame()
+    MainFrame._search_update(frame, worker, 'TikTok', raw(20), False)
+    assert len(frame.platform_data['TikTok']['results']) == 20
+    frame._show_library_results.assert_called_once()
+    frame.activities.SetSelection.assert_called_once_with(2)
+    frame.results_list.SetFocus.assert_called_once_with()
+    frame._set_search_loading.assert_called_once_with(False)
+    frame.status.assert_called_once_with('20 primeiros resultados. O restante carrega sozinho. '
+                                         'Use as setas para escolher e Enter para abrir.')
+
+
+def test_later_results_join_the_list_without_moving_the_focus_or_talking():
+    shown = [SearchResult(**item) for item in raw(20)]
+    frame, worker = search_frame(shown)
+    MainFrame._search_update(frame, worker, 'TikTok', raw(30), False)
+    assert len(frame.platform_data['TikTok']['results']) == 30
+    assert frame.platform_data['TikTok']['results'][:20] == tuple(shown)
+    frame.results_list.SetFocus.assert_not_called()
+    frame.status.assert_not_called()
+    frame.SetStatusText.assert_called_once_with('Carregando resultados: 30...')
+
+
+def test_the_end_of_a_batch_is_said_once():
+    frame, worker = search_frame([SearchResult(**item) for item in raw(150)])
+    worker.limit, worker.shown = 300, 150
+    MainFrame._search_update(frame, worker, 'TikTok', raw(160), True)
+    frame.status.assert_called_once_with('10 resultados novos no fim da lista. Total: 160.')
+    frame._set_search_loading.assert_called_once_with(False)
+
+
+def test_a_short_search_says_it_is_complete():
+    frame, worker = search_frame()
+    MainFrame._search_update(frame, worker, 'TikTok', raw(3), True)
+    frame.status.assert_called_once_with(search_done_message(3))
+
+
+def test_the_list_never_passes_the_limit():
+    frame, worker = search_frame()
+    MainFrame._search_update(frame, worker, 'TikTok', raw(200), True)
+    assert len(frame.platform_data['TikTok']['results']) == 150
+
+
+def test_another_network_fills_its_list_in_silence():
+    frame, worker = search_frame(active='YouTube')
+    MainFrame._search_update(frame, worker, 'TikTok', raw(20), True)
+    assert len(frame.platform_data['TikTok']['results']) == 20
+    frame._show_library_results.assert_not_called()
+    frame.status.assert_not_called()
+
+
+def test_an_old_search_page_is_ignored():
+    frame, worker = search_frame()
+    MainFrame._search_update(frame, Mock(), 'TikTok', raw(20), True)
+    assert frame.platform_data['TikTok']['results'] == ()
+
+
+def test_nothing_found_tries_the_visible_page_where_f6_reaches_a_login():
+    frame, worker = search_frame()
+    MainFrame._search_update(frame, worker, 'TikTok', [], True)
+    frame._search_found_nothing.assert_called_once_with('TikTok')
+    MainFrame._search_found_nothing(frame, 'TikTok')
+    frame._search_on_page.assert_called_once_with('TikTok', 'https://www.tiktok.com/search')
+    frame.status.assert_called_once_with('Ainda sem resultados. Tentando pela página do TikTok...')
+
+
+def test_an_error_after_the_list_opened_keeps_what_was_found():
+    frame, worker = search_frame([SearchResult(**item) for item in raw(40)])
+    MainFrame._search_error(frame, worker, 'TikTok', 'O carregamento demorou demais.')
+    frame.status.assert_called_once_with('Não foi possível carregar o restante da lista. 40 resultados disponíveis.')
+    frame._search_on_page.assert_not_called()
+
+
+def test_load_more_goes_on_from_the_open_page():
+    frame, worker = search_frame([SearchResult(**item) for item in raw(150)])
+    worker.busy, worker.profile_url = False, 'https://www.tiktok.com/search'
+    frame.clients = {'TikTok': Mock()}
+    MainFrame.load_more_results(frame)
+    worker.more.assert_called_once_with(300, 150)
+    frame._start_search_worker.assert_not_called()
+    frame.status.assert_called_once_with('Carregando mais resultados...')
+
+
+def test_load_more_waits_for_the_list_still_loading():
+    frame, worker = search_frame([SearchResult(**item) for item in raw(30)])
+    worker.busy = True
+    frame.clients = {'TikTok': Mock()}
+    MainFrame.load_more_results(frame)
+    worker.more.assert_not_called()
+    frame.status.assert_called_once_with('A lista ainda está carregando.')
+
+
+def test_the_hidden_search_page_stays_open_at_the_limit_and_resumes():
+    from ui.background_library import BackgroundSearch
+    worker = BackgroundSearch.__new__(BackgroundSearch)
+    worker.done, worker.busy, worker._resume, worker.timer = False, True, False, Mock()
+    worker.limit, worker.updates = 150, []
+    worker.on_update = lambda w, results, finished: worker.updates.append((len(results), finished))
+    worker.client = Mock()
+    worker.close = Mock()
+    assert worker._argument() == {'limit': 150, 'resume': False}
+    worker._stepped({'ok': True, 'results': [1] * 150, 'done': True})
+    assert worker.updates == [(150, True)] and worker.busy is False
+    worker.close.assert_not_called()
+    with patch('ui.background_library.wx.CallLater'):
+        worker.more(300, 150)
+    assert worker.busy is True
+    assert worker.client.execute.call_args.args[:2] == ('search_step', {'limit': 300, 'resume': True})
