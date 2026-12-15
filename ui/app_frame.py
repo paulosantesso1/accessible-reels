@@ -24,6 +24,7 @@ from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVA
 from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_result
 from ui.search_panel import SearchPanelMixin, merge_search_results, search_done_message
 from ui.start_menu import StartMenuMixin
+from ui.sounds import MenuSoundsMixin, play as play_sound
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
 from ui.video_link import parse_video_link
 from ui.shortcuts import (MEDIA_ACTIONS, SEEK_SECONDS, SHORTCUT_DEFINITIONS, accelerator_specs,
@@ -261,7 +262,8 @@ class ReleaseNotesDialog(wx.Dialog):
         self.notes.SetFocus()
 
 
-class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, PlayerPanelMixin, SearchPanelMixin, wx.Frame):
+class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, PlayerPanelMixin, SearchPanelMixin,
+                MenuSoundsMixin, wx.Frame):
     def __init__(self, *, auto_open=False):
         super().__init__(None, title='Accessible Reels', size=(1180, 850))
         os.environ['WEBVIEW2_USER_DATA_FOLDER'] = str(webview_profile_path())
@@ -332,12 +334,14 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.Bind(wx.EVT_CLOSE, self._closing)
         self.Bind(wx.EVT_CHAR_HOOK, self._plain_shortcuts)
         self.Bind(wx.EVT_MENU_OPEN, self._sync_live_menu)
+        self._bind_menu_sounds()
         self.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE))
         self._refresh_session_controls()
         # Nothing is spoken here: the focused list announces itself, and a status
         # message would talk over it.
         self.SetStatusText('Pronto.')
         self.start_menu.SetFocus()
+        play_sound('abrir')
         
         from updater import can_self_update
         if can_self_update():
@@ -1442,16 +1446,20 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if self.current() is None and self.activities.GetSelection() != self.start_menu_page:
                 if self.activities.GetSelection() == 2:
                     self._set_search_loading(False)
+                play_sound('voltar')
                 self._show_start_menu()
                 return
             if self.activities.GetSelection() == 2:
                 self._set_search_loading(False)
+                play_sound('voltar')
                 self.home()
                 return
             elif self.activities.GetSelection() == 3:
+                play_sound('voltar')
                 self._close_live_chat(notify=True)
                 return
             elif self.activities.GetSelection() not in (0, self.start_menu_page):
+                play_sound('voltar')
                 self.focus_controls()
                 return
         focused = wx.Window.FindFocus()
@@ -1576,6 +1584,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._keep_tab_in_app(event)
 
     def _result_selected(self, event):
+        play_sound('navegar')
         index = self.results_list.GetSelection()
         self.platform_data[self._active_name]['result_index'] = index
         if getattr(self, '_results', None) and 0 <= index < len(self._results):

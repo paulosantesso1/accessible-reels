@@ -4,6 +4,7 @@ from __future__ import annotations
 import wx
 
 from ui.shortcuts import action_shortcut
+from ui.sounds import play as play_sound
 
 # (label, shortcut action, platform). Every item runs the action its shortcut
 # already runs, so the menu can never behave differently from the keyboard.
@@ -44,6 +45,7 @@ class StartMenuMixin:
         self.start_menu.SetSelection(0)
         self.start_menu.Bind(wx.EVT_LISTBOX_DCLICK, self._activate_start_menu_item)
         self.start_menu.Bind(wx.EVT_KEY_DOWN, self._start_menu_key_down)
+        self.start_menu.Bind(wx.EVT_LISTBOX, self._start_menu_item_selected)
         sizer.Add(self.start_menu, 1, wx.EXPAND | wx.ALL, 8)
         # Written, not spoken: the list already announces itself when focused.
         hint = wx.StaticText(page, label=start_menu_hint(getattr(self, 'shortcuts', None)))
@@ -61,10 +63,15 @@ class StartMenuMixin:
             return
         event.Skip()
 
+    def _start_menu_item_selected(self, event):
+        event.Skip()
+        play_sound('navegar')
+
     def _activate_start_menu_item(self, event=None):
         index = self.start_menu.GetSelection()
         if not 0 <= index < len(START_MENU_ITEMS):
             return
+        play_sound('confirmar')
         _label, action, platform = START_MENU_ITEMS[index]
         if platform is not None and platform == getattr(self, '_active_name', None) and self.current() is not None:
             # Already on screen: the shortcut would reload its feed. Coming from

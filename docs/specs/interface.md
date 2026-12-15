@@ -385,6 +385,23 @@ Copia o link do vídeo e anuncia "Link copiado.", exatamente como Alt+C.
 
 ---
 
+## Sons da interface
+
+Quatro sons curtos, em `sons/<tipo>/`, tocados por `ui/sounds.py`:
+
+| Pasta | Quando toca |
+|---|---|
+| `abrir` | O aplicativo terminou de abrir |
+| `navegar` | A seleção muda no menu inicial, na barra de menus, no menu de ações e nos resultados da pesquisa |
+| `confirmar` | Enter numa opção do menu inicial ou de um menu. Abrir um vídeo não toca |
+| `voltar` | Esc fecha um menu, a pesquisa, os comentários ou o chat da live |
+
+- Toca o primeiro arquivo `.wav` da pasta, em ordem alfabética: trocar o som é
+  trocar o arquivo. Pasta vazia ou sem dispositivo de áudio não é erro.
+- O som acompanha a fala, não a substitui: todo anúncio continua igual.
+- Um atalho de teclado que dispara um item de menu não toca o som de confirmar.
+- Ainda não há opção para desligar os sons.
+
 ## Fora do escopo
 
 - Atalhos novos.
