@@ -403,7 +403,7 @@ Copia o link do vídeo e anuncia "Link copiado.", exatamente como Alt+C.
 
 ## Sons da interface
 
-Quatro sons curtos, em `sons/<tipo>/`, tocados por `ui/sounds.py`:
+Seis sons curtos, em `sons/<tipo>/`, tocados por `ui/sounds.py`:
 
 | Pasta | Quando toca |
 |---|---|
@@ -411,6 +411,8 @@ Quatro sons curtos, em `sons/<tipo>/`, tocados por `ui/sounds.py`:
 | `navegar` | A seleção muda no menu inicial, na barra de menus, no menu de ações e nos resultados da pesquisa |
 | `confirmar` | Enter numa opção do menu inicial ou de um menu. Abrir um vídeo não toca |
 | `voltar` | Esc fecha um menu, a pesquisa, os comentários ou o chat da live |
+| `pesquisar` | A pesquisa abre, pelo atalho (Alt+E) ou pelo botão Pesquisar |
+| `lista` | Uma lista abre com vídeos: resultados da pesquisa, curtidos ou favoritos. Os vídeos que chegam depois não tocam |
 
 - Toca o primeiro arquivo `.wav` da pasta, em ordem alfabética: trocar o som é
   trocar o arquivo. Pasta vazia ou sem dispositivo de áudio não é erro.

@@ -9,6 +9,7 @@ from app_logging import get_logger
 from instagram.search import normalize_reel_results
 from kwai.search import normalize_kwai_results
 from tiktok.search import normalize_search_results
+from ui.sounds import play as play_sound
 from youtube.search import normalize_youtube_results
 
 logger = get_logger()
@@ -124,6 +125,7 @@ class SearchPanelMixin:
         if first:
             data['result_index'] = 0
             self.results_list.SetFocus()
+            play_sound('lista')
         if first or finished:
             self._set_search_loading(False)
         if finished:

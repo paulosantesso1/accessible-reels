@@ -1,4 +1,4 @@
-"""Short interface sounds: the app opening, menu navigation, confirm and back."""
+"""Short interface sounds: the app opening, menus, confirm, back, the search and its list."""
 from __future__ import annotations
 
 import os
@@ -10,7 +10,7 @@ try:
 except ImportError:  # Not on Windows: the sounds are simply skipped.
     winsound = None
 
-SOUND_KINDS = ('abrir', 'navegar', 'confirmar', 'voltar')
+SOUND_KINDS = ('abrir', 'navegar', 'confirmar', 'voltar', 'pesquisar', 'lista')
 # Leaving a menu fires "closed" before the chosen command arrives, so the back
 # sound waits this long for a command that would replace it with the confirm one.
 MENU_CLOSE_DELAY_MS = 60

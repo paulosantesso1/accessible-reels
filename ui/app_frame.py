@@ -637,6 +637,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.clients[name].set_active(False)
             self.activities.SetSelection(2)
             self.results_list.SetFocus()
+            if results:
+                play_sound('lista')
             if not results:
                 self.status(f'Nenhum vídeo {label[:-1]} encontrado. A lista pode estar vazia, '
                             'privada ou exigir login (F6).')
@@ -1935,6 +1937,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.status('Aguarde a verificação do estado de seguimento terminar.')
             return
         if action == 'search':
+            play_sound('pesquisar')
             self.activities.SetSelection(2)
             # A new search starts from an empty field; the last one stays in the list.
             self.query_field.ChangeValue('')
@@ -2336,6 +2339,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 self.activities.SetSelection(2)
                 if self._results:
                     self.results_list.SetFocus()
+                    play_sound('lista')
                     message = search_done_message(len(self._results))
                 else:
                     self.query_field.SetFocus()
