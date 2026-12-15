@@ -95,5 +95,6 @@ class StartMenuMixin:
         """Give the panel to the Player once a platform is on screen."""
         if self.activities.GetSelection() != self.start_menu_page:
             return
-        self.activities.SetSelection(0)
-        self._focus_player_top()
+        # With the interface hidden, the feed plays behind the empty page too.
+        if self._show_player_page():
+            self._focus_player_top()

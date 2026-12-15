@@ -47,6 +47,7 @@ class SettingsDialog(wx.Dialog):
         self.current_folder = Path.home() / "Downloads"
         self.check_ytdlp = True
         self.avoid_real_minimize = True
+        self.interface_hidden = False
         self.shortcuts, self.global_shortcuts = load_shortcut_settings()
         self._initial_shortcuts = dict(self.shortcuts)
         self._initial_global_shortcuts = set(self.global_shortcuts)
@@ -61,6 +62,7 @@ class SettingsDialog(wx.Dialog):
                 self.current_folder = Path(folder)
             self.check_ytdlp = value.get("check_ytdlp_updates", True)
             self.avoid_real_minimize = value.get("avoid_real_minimize", True)
+            self.interface_hidden = value.get("interface_hidden", False) is True
         except Exception:
             pass
         try:
@@ -131,6 +133,13 @@ class SettingsDialog(wx.Dialog):
             "evitando esse travamento; o ícone na barra de tarefas continua "
             "trazendo a janela de volta normalmente.")
         box.Add(self.cb_avoid_minimize, 0, wx.ALL, 5)
+        self.cb_interface_hidden = wx.CheckBox(panel, label="Manter a &interface oculta nos vídeos")
+        self.cb_interface_hidden.SetValue(self.interface_hidden)
+        self.cb_interface_hidden.SetToolTip(
+            "O mesmo que o Ocultar interface (Alt+O): os vídeos do feed, da pesquisa "
+            "e das listas tocam atrás de uma página vazia, e a escolha vale ao abrir o "
+            "aplicativo de novo.")
+        box.Add(self.cb_interface_hidden, 0, wx.ALL, 5)
         box.Add(wx.StaticText(panel, label="Links de vídeo compartilhados por outros aplicativos:"), 0, wx.LEFT | wx.TOP, 5)
         default_apps = wx.Button(panel, label="&Definir como aplicativo padrão para links de vídeo...")
         default_apps.Bind(wx.EVT_BUTTON, self.on_open_default_apps)
@@ -274,7 +283,8 @@ class SettingsDialog(wx.Dialog):
             save_download_settings({
                 "folder": str(self.current_folder),
                 "check_ytdlp_updates": self.cb_auto_update.GetValue(),
-                "avoid_real_minimize": self.cb_avoid_minimize.GetValue() if hasattr(self, "cb_avoid_minimize") else True
+                "avoid_real_minimize": self.cb_avoid_minimize.GetValue() if hasattr(self, "cb_avoid_minimize") else True,
+                "interface_hidden": self.cb_interface_hidden.GetValue()
             }, path=self.settings_file)
             if hasattr(self, "browser_choice"):
                 index = self.browser_choice.GetSelection()

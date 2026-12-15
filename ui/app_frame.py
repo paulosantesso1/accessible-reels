@@ -616,6 +616,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         results = normalize(raw, LIBRARY_LIMIT)
         label = LIBRARY_NAMES[kind]
         first = data.get('library') != kind
+        if first and self._give_up_unopened_list(name):
+            return
         waited = time.monotonic() - getattr(worker, 'created', time.monotonic())
         if (first and len(results) < LIBRARY_FIRST_BATCH and not finished
                 and not (results and waited >= LIBRARY_FIRST_WAIT)):
@@ -650,7 +652,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             message = f'Lista completa: {len(results)} vídeos {label}. Ctrl+Shift+L baixa todos.'
             if len(results) >= LIBRARY_LIMIT:
                 message += f' A lista mostra no máximo {LIBRARY_LIMIT} vídeos.'
-            self.status(message)
+            self._list_news(name, message)
         elif grown:
             self.SetStatusText(f'Carregando seus vídeos {label}: {len(results)}...')
 
@@ -674,9 +676,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         data = self.platform_data.get(name, {})
         self._set_search_loading(False)
         if data.get('library') == kind and data.get('results'):
-            self.status(f'Não foi possível carregar o restante da lista: {message} '
-                        f'{len(data["results"])} vídeos disponíveis.')
-        else:
+            self._list_news(name, f'Não foi possível carregar o restante da lista: {message} '
+                                  f'{len(data["results"])} vídeos disponíveis.')
+        elif self._list_on_screen(name):
             self._platform_error(name, message)
 
     def toggle_auto_scroll(self, event=None):
@@ -1199,8 +1201,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if client and client.active:
             client.execute('toggle_live_chat', {'force_stop': True}, lambda res: None)
         if hasattr(self, 'activities') and self.activities.GetSelection() == 3:
-            self.activities.SetSelection(0)
-            self.player_focus_target.SetFocus()
+            if self._show_player_page():
+                self.player_focus_target.SetFocus()
         if notify:
             self.status('Chat da live fechado e leitura desativada.')
 
@@ -1327,7 +1329,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
 
     def _load_window_settings(self):
         from video_download import load_download_settings
-        self.avoid_real_minimize = load_download_settings().get('avoid_real_minimize', True)
+        settings = load_download_settings()
+        self.avoid_real_minimize = settings.get('avoid_real_minimize', True)
+        self.interface_hidden = settings.get('interface_hidden', False) is True
 
     def _replace_minimize_with_offscreen(self):
         if self._closing_app or not self.IsIconized():
@@ -1435,8 +1439,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _plain_shortcuts(self, event):
         if self.activities.GetSelection() == getattr(self, 'hidden_page', -1):
             # The hidden interface comes back only through its shortcut. Tab and
-            # Esc stay here, or the focus would land on the page or on a control.
+            # Esc stay here, or the focus would land on the page or on a control;
+            # only a video opened from a list goes back to it with Esc.
             if event.GetKeyCode() in (wx.WXK_TAB, wx.WXK_ESCAPE) and not event.AltDown() and not event.ControlDown():
+                if event.GetKeyCode() == wx.WXK_ESCAPE:
+                    self._leave_hidden_list_video()
                 return
             event.Skip()
             return
@@ -1611,8 +1618,14 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def focus_controls(self, event=None):
         if getattr(self, '_live_chat_open', False):
             self._close_live_chat(notify=False)
-        self.activities.SetSelection(0)
-        super().focus_controls(event)
+        if self._show_player_page():
+            super().focus_controls(event)
+            return
+        # Hidden interface: F6 and the other ways back land on the empty page.
+        self._pending_page_focus = None
+        view = self.current()
+        if view is not None:
+            view.SetCanFocus(False)
 
     def select_network(self, event=None):
         name = self.network.GetStringSelection()
@@ -1783,7 +1796,6 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.clients[self._active_name].set_active(True)
             self.clients[self._active_name].navigate(PLATFORM_URLS[self._active_name])
             self._reset_player_video(self._active_name)
-            self.activities.SetSelection(0)
             self.focus_controls()
             self.status('Voltando ao feed do ' + self._active_name + '...')
 
@@ -1910,6 +1922,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                     self._download_folder = load_download_folder()
                     self.shortcuts, self.global_shortcuts = load_shortcut_settings()
                     self._load_window_settings()
+                    self._apply_interface_setting()
                     self._configure_accelerators()
                     self._build_menu_bar()
                     # The Player's buttons carry their shortcuts in their names.
@@ -1923,6 +1936,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if action == 'search':
             self.activities.SetSelection(2)
+            # A new search starts from an empty field; the last one stays in the list.
+            self.query_field.ChangeValue('')
             self.query_field.SetFocus()
             return
         if action == 'write_comment':
@@ -2521,7 +2536,6 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.clients[name].navigate(self._results[index].url,
                                     lambda: self.dispatch('play') if name == self._active_name else None)
         self._reset_player_video(name)
-        self.activities.SetSelection(0)
         self.focus_controls()
         self.status(f'Abrindo vídeo. Esc volta aos resultados; {self._feed_shortcut()} volta ao feed.')
 

@@ -93,7 +93,8 @@ def test_refresh_rewrites_only_the_item_whose_state_changed():
 
 
 def test_opening_a_platform_from_the_menu_shows_the_player_and_moves_focus_there():
-    frame = SimpleNamespace(activities=Mock(), _focus_player_top=Mock(), start_menu_page=4)
+    frame = SimpleNamespace(activities=Mock(), _focus_player_top=Mock(), start_menu_page=4, interface_hidden=False)
+    frame._show_player_page = lambda: MainFrame._show_player_page(frame)
     frame.activities.GetSelection.return_value = 4
     StartMenuMixin._leave_start_menu(frame)
     frame.activities.SetSelection.assert_called_once_with(0)

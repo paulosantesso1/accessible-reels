@@ -57,6 +57,24 @@ class SearchPanelMixin:
         self._name_results(kind)
         self.results_list.SetFocus()
 
+    def _list_on_screen(self, name):
+        return name == self._active_name and self.activities.GetSelection() == 2
+
+    def _list_news(self, name, message):
+        """Speak about a list only while it is on screen; elsewhere the status bar keeps it."""
+        if self._list_on_screen(name):
+            self.status(message)
+        else:
+            self.SetStatusText(message)
+
+    def _give_up_unopened_list(self, name):
+        """Leaving the list screen before the list opened gives it up, in silence."""
+        if self._list_on_screen(name):
+            return False
+        self._cancel_library()
+        self._set_search_loading(False)
+        return True
+
     def _stop_unopened_library(self):
         """Leaving before the list opened gives it up, or it would take the screen later."""
         if not self.platform_data.get(self._active_name, {}).get('results'):
@@ -88,6 +106,8 @@ class SearchPanelMixin:
         shown = data.get('results') or ()
         results = merge_search_results(shown, NORMALIZERS[name](raw, worker.limit), worker.limit)
         first = not shown
+        if first and self._give_up_unopened_list(name):
+            return
         if first and not finished and len(results) < SEARCH_FIRST_BATCH and not (
                 results and time.monotonic() - worker.created >= SEARCH_FIRST_WAIT):
             self.SetStatusText(f'Pesquisando no {name}: {len(results)} resultados...')
@@ -103,15 +123,11 @@ class SearchPanelMixin:
                 self.load_more_button.Enable()
         if first:
             data['result_index'] = 0
-            if active:
-                self.activities.SetSelection(2)
-                self.results_list.SetFocus()
+            self.results_list.SetFocus()
         if first or finished:
             self._set_search_loading(False)
-        if not active:
-            return
         if finished:
-            self.status(search_done_message(len(results), None if first else len(results) - worker.shown))
+            self._list_news(name, search_done_message(len(results), None if first else len(results) - worker.shown))
         elif first:
             self.status(f'{len(results)} primeiros resultados. O restante carrega sozinho. '
                         'Use as setas para escolher e Enter para abrir.')
@@ -125,18 +141,17 @@ class SearchPanelMixin:
         total = len(self.platform_data.get(name, {}).get('results') or ())
         logger.warning('Search worker stopped: platform=%s results=%s message=%s', name, total, message)
         if not total:
-            self._search_found_nothing(name)
+            if not self._give_up_unopened_list(name):
+                self._search_found_nothing(name)
             return
         self._set_search_loading(False)
-        if name == self._active_name:
-            self.status(f'Não foi possível carregar o restante da lista. {total} resultados disponíveis.')
+        self._list_news(name, f'Não foi possível carregar o restante da lista. {total} resultados disponíveis.')
 
     def _search_found_nothing(self, name):
         """Search on the visible page instead: there F6 reaches a login or a check."""
-        self._cancel_library()
-        if name != self._active_name:
-            self._set_search_loading(False)
+        if self._give_up_unopened_list(name):
             return
+        self._cancel_library()
         self.status(f'Ainda sem resultados. Tentando pela página do {name}...')
         self._search_on_page(name, self.platform_data[name]['search_url'])
 
@@ -203,6 +218,13 @@ class SearchPanelMixin:
                 index += offset
             controls[index].SetFocus()
         return True
+
+    def _leave_hidden_list_video(self):
+        """Esc behind the hidden interface: back to the list the video came from."""
+        data = self.platform_data.get(self._active_name, {})
+        if (self._interface_return_page == 0 and data.get('is_list_mode') is True
+                and data.get('results')):
+            self.return_to_results()
 
     def _leave_list_video(self, focused):
         """Esc on a video opened from a list goes back to the list. True when it did."""

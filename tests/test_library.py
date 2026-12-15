@@ -100,6 +100,13 @@ def make_results(count):
             for i in range(count)]
 
 
+def use_list_helpers(frame, page=2):
+    """The list screen is on the panel; the real rules decide what is said."""
+    frame.activities.GetSelection.return_value = page
+    for name in ('_list_on_screen', '_list_news', '_give_up_unopened_list'):
+        setattr(frame, name, (lambda method: lambda *args: method(frame, *args))(getattr(MainFrame, name)))
+
+
 def library_frame(active=True):
     frame = mock_frame()
     frame._results = ()
@@ -108,6 +115,7 @@ def library_frame(active=True):
     frame._library_worker = worker
     frame.platform_data = {'TikTok': {}}
     frame._show_library_results.side_effect = lambda results, replace: setattr(frame, '_results', results)
+    use_list_helpers(frame)
     return frame, worker
 
 
@@ -179,11 +187,24 @@ def test_stale_worker_updates_are_ignored():
     assert 'results' not in frame.platform_data['TikTok']
 
 
-def test_update_while_another_platform_is_shown_keeps_the_list_hidden():
+def test_changing_network_before_the_list_opened_gives_it_up_in_silence():
     frame, worker = library_frame(active=False)
     update(frame, worker, 60)
-    assert len(frame.platform_data['TikTok']['results']) == 60
+    assert 'results' not in frame.platform_data['TikTok']
+    frame._cancel_library.assert_called_once_with()
     frame._show_library_results.assert_not_called()
+    frame.status.assert_not_called()
+
+
+def test_leaving_the_list_screen_after_it_opened_keeps_loading_without_talking():
+    frame, worker = library_frame()
+    update(frame, worker, 60)
+    frame.status.reset_mock()
+    frame.activities.GetSelection.return_value = 0
+    update(frame, worker, 80, finished=True)
+    assert len(frame.platform_data['TikTok']['results']) == 80
+    frame.status.assert_not_called()
+    assert 'Lista completa' in frame.SetStatusText.call_args.args[0]
 
 
 def test_error_after_the_list_opened_keeps_what_was_loaded():

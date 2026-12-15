@@ -97,7 +97,8 @@ def test_result_player_list_and_feed_round_trip(platform):
     assert frame.platform_data[platform]['result_index'] == 1
     assert frame.platform_data[platform]['refresh_after_play'] is True
     assert client.navigate.call_args.args[0] == results[1].url
-    frame.activities.SetSelection.assert_called_with(0)
+    # The Player page (or the hidden one standing for it) is shown by focus_controls.
+    assert frame.focus_controls.call_count == 1
     client.navigate.call_args.args[1]()
     frame.dispatch.assert_called_with('play')
     MainFrame.return_to_results(frame)
@@ -107,7 +108,7 @@ def test_result_player_list_and_feed_round_trip(platform):
     MainFrame.home(frame)
     client.set_active.assert_called_with(True)
     client.navigate.assert_called_with(PLATFORM_URLS[platform])
-    frame.activities.SetSelection.assert_called_with(0)
+    assert frame.focus_controls.call_count == 2
     assert frame.platform_data[platform]['result_index'] == 1
 
 

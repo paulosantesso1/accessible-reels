@@ -170,10 +170,18 @@ def raw(count, start=1):
             for i in range(start, start + count)]
 
 
+def use_list_helpers(frame, page=2):
+    """The list screen is on the panel; the real rules decide what is said."""
+    frame.activities.GetSelection.return_value = page
+    for name in ('_list_on_screen', '_list_news', '_give_up_unopened_list'):
+        setattr(frame, name, (lambda method: lambda *args: method(frame, *args))(getattr(MainFrame, name)))
+
+
 def search_frame(results=(), active='TikTok'):
     worker = Mock(limit=150, shown=len(results), created=time.monotonic())
     frame = Mock(_active_name=active, _closing_app=False, _library_worker=worker,
                  platform_data={'TikTok': {'results': tuple(results), 'search_url': 'https://www.tiktok.com/search'}})
+    use_list_helpers(frame)
     return frame, worker
 
 
@@ -190,7 +198,6 @@ def test_the_list_opens_with_the_first_results_and_keeps_loading():
     MainFrame._search_update(frame, worker, 'TikTok', raw(20), False)
     assert len(frame.platform_data['TikTok']['results']) == 20
     frame._show_library_results.assert_called_once()
-    frame.activities.SetSelection.assert_called_once_with(2)
     frame.results_list.SetFocus.assert_called_once_with()
     frame._set_search_loading.assert_called_once_with(False)
     frame.status.assert_called_once_with('20 primeiros resultados. O restante carrega sozinho. '
@@ -228,11 +235,32 @@ def test_the_list_never_passes_the_limit():
     assert len(frame.platform_data['TikTok']['results']) == 150
 
 
-def test_another_network_fills_its_list_in_silence():
-    frame, worker = search_frame(active='YouTube')
-    MainFrame._search_update(frame, worker, 'TikTok', raw(20), True)
-    assert len(frame.platform_data['TikTok']['results']) == 20
-    frame._show_library_results.assert_not_called()
+@pytest.mark.parametrize('active, page', [('YouTube', 2), ('TikTok', 0), ('TikTok', 4)])
+def test_leaving_before_the_list_opened_gives_the_search_up_in_silence(active, page):
+    frame, worker = search_frame(active=active)
+    use_list_helpers(frame, page)
+    MainFrame._search_update(frame, worker, 'TikTok', raw(20), False)
+    assert frame.platform_data['TikTok']['results'] == ()
+    frame._cancel_library.assert_called_once_with()
+    frame._set_search_loading.assert_called_once_with(False)
+    frame.results_list.SetFocus.assert_not_called()
+    frame.status.assert_not_called()
+
+
+def test_leaving_after_the_list_opened_loads_the_rest_without_talking():
+    frame, worker = search_frame([SearchResult(**item) for item in raw(20)])
+    use_list_helpers(frame, 0)
+    MainFrame._search_update(frame, worker, 'TikTok', raw(40), True)
+    assert len(frame.platform_data['TikTok']['results']) == 40
+    frame.status.assert_not_called()
+    frame.SetStatusText.assert_called_once_with('20 resultados novos no fim da lista. Total: 40.')
+    frame.results_list.SetFocus.assert_not_called()
+
+
+def test_an_error_after_leaving_is_not_spoken():
+    frame, worker = search_frame([SearchResult(**item) for item in raw(40)])
+    use_list_helpers(frame, 0)
+    MainFrame._search_error(frame, worker, 'TikTok', 'O carregamento demorou demais.')
     frame.status.assert_not_called()
 
 
@@ -293,3 +321,24 @@ def test_the_hidden_search_page_stays_open_at_the_limit_and_resumes():
         worker.more(300, 150)
     assert worker.busy is True
     assert worker.client.execute.call_args.args[:2] == ('search_step', {'limit': 300, 'resume': True})
+
+
+def test_opening_the_search_starts_from_an_empty_field(host):
+    """Alt+E and the Pesquisar button both reach dispatch('search')."""
+    host.query_field.ChangeValue('gatos')
+    frame = Mock(_active_name='TikTok', clients={'TikTok': Mock(pending=None)}, query_field=host.query_field,
+                 auto_scroll_enabled=False)
+    frame._tiktok_follow_verification_active.return_value = False
+    MainFrame.dispatch(frame, 'search')
+    assert host.query_field.GetValue() == ''
+    frame.activities.SetSelection.assert_called_once_with(2)
+
+
+def test_a_search_with_no_results_keeps_the_text_to_be_fixed():
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {}}, clients={'TikTok': Mock()}, _results=())
+    frame._restore_fields.side_effect = lambda: None
+    frame._try_instagram_search_fallback.return_value = False
+    MainFrame._result(frame, 'TikTok', 'collect_search_results', None, {'ok': True, 'results': []})
+    frame.query_field.ChangeValue.assert_not_called()
+    frame.query_field.Clear.assert_not_called()
+    frame.query_field.SetFocus.assert_called_once_with()

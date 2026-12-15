@@ -253,9 +253,13 @@ Os links de descrição e autor ficam como estão.
 ### Pesquisar
 
 Pedido depois dos três blocos. Um botão Pesquisar logo depois de Voltar abre a
-pesquisa que já existe (o mesmo que Alt+E), com o foco no campo, e diz
+pesquisa que já existe (o mesmo que Alt+E), com o foco no campo vazio, e diz
 "Pesquise aqui: digite o que procura e pressione Enter." O atalho continua sem
 essa fala, como sempre foi. O item de pesquisa saiu do menu **Ações** da barra.
+
+Abrir a pesquisa (Alt+E ou o botão) limpa o campo, para uma pesquisa nova começar
+do zero; a lista da anterior continua até chegarem os novos resultados. Quando uma
+pesquisa não acha nada, o texto fica no campo para ser corrigido.
 
 Enter no campo anuncia "Pesquisando ... A lista abre quando os resultados
 chegarem." O aviso de página carregada não é dito nesse intervalo, para não
@@ -271,6 +275,11 @@ a partir do último, na mesma página oculta, e diz quantos são novos. Enquanto
 lista ainda carrega, ele responde "A lista ainda está carregando." Se a página
 oculta não achar nada (login, verificação), a pesquisa é refeita na página
 visível, onde F6 alcança o que a rede pede.
+
+Só a tela da lista fala da lista. Sair dela (Esc, outra rede, menu inicial, outra
+tela) antes de a lista abrir desiste da pesquisa ou dos curtidos, sem aviso.
+Depois que a lista abriu, o restante continua carregando, mas o total, o fim e os
+erros só vão para a barra de status enquanto a pessoa estiver em outra tela.
 
 A tela se percorre como o Player: setas para cima e para baixo andam entre campo,
 lista e botões, e Enter aciona o botão. A lista fica com as setas até a primeira
@@ -296,6 +305,13 @@ voltar, e Tab e Esc não saem da página vazia. Ao ocultar, o aplicativo anuncia
 "Interface oculta. Alt+O mostra de novo."; ao voltar, "Interface visível.", com
 o foco no controle de onde saiu. A página da rede continua na tela. Uma ação que
 abre outra tela (comentários, pesquisa) mostra essa tela normalmente.
+
+Oculta é uma escolha que fica até ser desfeita: um vídeo aberto depois, do feed,
+da pesquisa, de uma lista ou do menu inicial (também ao reabrir o aplicativo),
+também toca atrás da página vazia, e Esc ali volta à
+lista de onde ele veio. A escolha fica salva e vale ao abrir o aplicativo de novo;
+em Configurações, guia da janela, a caixa "Manter a interface oculta nos vídeos"
+mostra e muda a mesma escolha.
 
 ### Início e fim da interface
 

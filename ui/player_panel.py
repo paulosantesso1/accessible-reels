@@ -12,6 +12,7 @@ from app_logging import get_logger
 from ui.shortcuts import SEEK_SECONDS, display_shortcut
 from ui.sounds import popup_menu_sound
 from ui.webview_client import is_tiktok_live_url
+from video_download import save_download_settings
 
 logger = get_logger()
 
@@ -578,16 +579,51 @@ class PlayerPanelMixin:
         self.hidden_page = self.activities.GetPageCount() - 1
         self._interface_return_page = 0
 
+    def _show_player_page(self):
+        """Show the Player, or the empty page standing for it while the interface is hidden.
+
+        False when hidden: the caller must leave the focus on the empty page.
+        """
+        if getattr(self, 'interface_hidden', False):
+            self._interface_return_page, self._interface_return_focus = 0, None
+            self.activities.SetSelection(self.hidden_page)
+            self.hidden_page_panel.SetFocus()
+            return False
+        self.activities.SetSelection(0)
+        return True
+
+    def _keep_interface_hidden(self, hidden):
+        """Remember the choice, so every video and the next start follow it."""
+        self.interface_hidden = hidden
+        try:
+            save_download_settings({'interface_hidden': hidden})
+        except OSError:
+            logger.warning('Could not save the hidden interface setting', exc_info=True)
+
+    def _apply_interface_setting(self):
+        """After the settings are saved, the Player on screen follows the choice at once."""
+        page = self.activities.GetSelection()
+        if self.interface_hidden and page == 0:
+            self._show_player_page()
+        elif not self.interface_hidden and page == self.hidden_page:
+            self.toggle_interface()
+
     def toggle_interface(self, event=None):
-        """Hide every control of the panel, or bring back the page that was there."""
+        """Hide every control of the panel, or bring back the page that was there.
+
+        Hidden stays the choice until it is undone: a video opened later, from
+        the feed or from a list, also plays behind the empty page.
+        """
         key = display_shortcut(self.shortcuts.get('toggle_interface', ''))
         if self.activities.GetSelection() != self.hidden_page:
             self._interface_return_page = self.activities.GetSelection()
             self._interface_return_focus = wx.Window.FindFocus()
             self.activities.SetSelection(self.hidden_page)
             self.hidden_page_panel.SetFocus()
+            self._keep_interface_hidden(True)
             self.status(f'Interface oculta. {key} mostra de novo.' if key else 'Interface oculta.')
             return
+        self._keep_interface_hidden(False)
         page = self._interface_return_page
         self.activities.SetSelection(page)
         target = getattr(self, '_interface_return_focus', None)
@@ -659,7 +695,7 @@ class PlayerPanelMixin:
 
     def _return_to_player(self):
         """Back from the start menu to the platform that is already on screen."""
-        self.activities.SetSelection(0)
-        self._focus_player_top()
+        if self._show_player_page():
+            self._focus_player_top()
         if self.platform_data.get(self._active_name, {}).pop('resume_from_menu', False):
             self.dispatch('play')
