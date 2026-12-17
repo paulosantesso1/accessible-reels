@@ -1,11 +1,9 @@
-import os
-import sys
 import threading
 from pathlib import Path
 
 import wx
 
-from video_download import (bundled_ytdlp_path, load_download_settings, save_download_settings, settings_path, update_ytdlp)
+from video_download import (load_download_settings, save_download_settings, settings_path, update_ytdlp, ytdlp_path)
 from link_router import get_preferred_browser, registered_browsers, set_preferred_browser
 from .shortcuts import (DEFAULT_GLOBAL_ACTIONS, DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, can_be_global,
                         display_shortcut, load_shortcut_settings,
@@ -109,7 +107,7 @@ class SettingsDialog(wx.Dialog):
             else:
                 self.browser_choice.SetSelection(0)
             box.Add(self.browser_choice, 0, wx.EXPAND | wx.ALL, 5)
-        self.cb_auto_update = wx.CheckBox(panel, label="Verificar a&tualizações do motor de download automaticamente ao abrir")
+        self.cb_auto_update = wx.CheckBox(panel, label="A&tualizar o motor de download automaticamente")
         self.cb_auto_update.SetValue(self.check_ytdlp)
         box.Add(self.cb_auto_update, 0, wx.ALL, 5)
         update = wx.Button(panel, label="Verificar atualização do motor a&gora")
@@ -241,9 +239,7 @@ class SettingsDialog(wx.Dialog):
         self.folder_text.SetFocus()
 
     def on_manual_update(self, event):
-        frozen = getattr(sys, "frozen", False)
-        exe_name = "yt-dlp.exe" if os.name == "nt" else "yt-dlp"
-        exe_path = bundled_ytdlp_path(exe_name) if frozen else Path(__file__).resolve().parent.parent / exe_name
+        exe_path = ytdlp_path()
         if not exe_path.is_file():
             wx.MessageBox("O executável do motor de download não foi encontrado.", "Erro", wx.OK | wx.ICON_ERROR, self)
             return

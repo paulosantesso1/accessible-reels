@@ -257,7 +257,8 @@ class DownloadControlsMixin:
             # Preserve an existing file until the new download has completed.
             temporary = tempfile.TemporaryDirectory(prefix='reels-', dir=folder)
             downloaded = download_video(
-                link, name, temporary.name, self._download_notify, direct_url=media, audio=audio
+                link, name, temporary.name, self._download_notify, direct_url=media, audio=audio,
+                notice=self._download_say,
             )
         except Exception as exception:
             from app_logging import sanitize
@@ -315,6 +316,15 @@ class DownloadControlsMixin:
     def _download_notify(self, message):
         if not self._closing_app:
             wx.CallAfter(self._download_progress, message)
+
+    def _download_say(self, message):
+        # Spoken, unlike progress: the user asked for this download and is waiting on it.
+        if not self._closing_app:
+            wx.CallAfter(self._download_spoken, message)
+
+    def _download_spoken(self, message):
+        if not self._closing_app:
+            self.status(message)
 
     def _download_progress(self, message):
         if not self._closing_app:

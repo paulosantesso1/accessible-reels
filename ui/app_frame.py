@@ -349,9 +349,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
 
         wx.CallLater(600, self._show_new_release_notes_if_needed)
 
-        # Adiciona verificação de update do motor de downloads (yt-dlp)
-        from video_download import check_for_ytdlp_updates
-        wx.CallLater(3000, lambda: check_for_ytdlp_updates(self))
+        # The download engine (yt-dlp) refreshes itself in the background, without a dialog.
+        from video_download import auto_update_ytdlp
+        wx.CallLater(3000, auto_update_ytdlp)
         
         wx.CallAfter(self.show_whats_new)
 
