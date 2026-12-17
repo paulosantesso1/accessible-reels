@@ -39,6 +39,11 @@ MAX_AUTOMATIC_REARMS = 2
 # A load error saying the navigation was "aborted" only means that another
 # navigation replaced it. It is a failure only if no page loads afterwards.
 ABORT_GRACE_MS = 4000
+# A refused result is loaded again after this long. TikTok refuses its video
+# pages for tens of seconds after a burst of requests, so retrying it at once
+# only lands inside the same refusal.
+RESULT_RETRY_MS = 1200
+TIKTOK_VIDEO_RETRY_MS = 20000
 # Instagram answers an unknown route with a 404 page titled "Page não está
 # disponível" / "Page isn't available". Right after a login the site itself can
 # redirect there; the app then returns to the Reels instead of leaving the user
@@ -359,7 +364,13 @@ class WebViewClient:
                     self._after_load_expected_url = expected_url
                     self._after_load_unexpected = unexpected
                     self.view.LoadURL(url)
-            wx.CallLater(1200, retry)
+            delay = RESULT_RETRY_MS
+            if self.platform == 'TikTok' and '/video/' in url:
+                delay = TIKTOK_VIDEO_RETRY_MS
+                if self.on_notice:
+                    self.on_notice(f'O TikTok recusou abrir o vídeo agora. Tentando de novo em '
+                                   f'{delay // 1000} segundos.')
+            wx.CallLater(delay, retry)
             return
         # Clear failed-navigation state before notifying callers, which can
         # synchronously start a recovery navigation with its own callback.
@@ -372,9 +383,14 @@ class WebViewClient:
         self._retry_expected_url = None
         self._retry_unexpected = None
         logger.warning('WebView load error: platform=%s target=%s', self.platform, target)
+        refused_video = self.platform == 'TikTok' and '/video/' in (self.target_url or '')
         if pending:
             pending['timer'].Stop()
             pending['callback']({'ok': False, 'error': 'Falha ao carregar a página. Tente recarregar.'})
+            return
+        if refused_video:
+            self.on_error('O TikTok continua recusando abrir este vídeo. Isso costuma passar em um minuto; '
+                          'tente de novo depois ou abra outro.')
             return
         self.on_error('A plataforma recusou carregar esta página. Tente outro resultado ou recarregue.')
 

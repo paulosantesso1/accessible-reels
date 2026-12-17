@@ -206,7 +206,44 @@ def test_second_failed_result_navigation_reports_the_platform_error():
 
     client._error(event)
 
+    client.on_error.assert_called_once_with(
+        'O TikTok continua recusando abrir este vídeo. Isso costuma passar em um minuto; '
+        'tente de novo depois ou abra outro.')
+
+
+def test_second_failed_page_navigation_reports_the_generic_error():
+    client = make_client('Instagram')
+    client.navigate('https://www.instagram.com/reel/ABC123/')
+    client._retry_attempted = True
+    event = Mock()
+    event.GetTarget.return_value = ''
+
+    client._error(event)
+
     client.on_error.assert_called_once_with('A plataforma recusou carregar esta página. Tente outro resultado ou recarregue.')
+
+
+@pytest.mark.parametrize(('platform', 'url', 'delay', 'notice'), [
+    # TikTok refuses its video pages for tens of seconds: an immediate retry would land inside it.
+    ('TikTok', 'https://www.tiktok.com/@ana/video/123', 20000, True),
+    ('TikTok', 'https://www.tiktok.com/@ana', 1200, False),
+    ('Instagram', 'https://www.instagram.com/reel/ABC123/', 1200, False),
+])
+def test_a_refused_tiktok_video_is_retried_after_the_refusal_passes(platform, url, delay, notice):
+    client = make_client(platform)
+    client.on_notice = Mock()
+    client.navigate(url)
+    event = Mock()
+    event.GetTarget.return_value = ''
+
+    with patch('ui.webview_client.wx.CallLater') as later:
+        client._error(event)
+
+    assert later.call_args.args[0] == delay
+    if notice:
+        client.on_notice.assert_called_once_with('O TikTok recusou abrir o vídeo agora. Tentando de novo em 20 segundos.')
+    else:
+        client.on_notice.assert_not_called()
 
 
 def test_late_load_error_does_not_cancel_a_command_on_a_ready_page():
