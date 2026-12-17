@@ -139,9 +139,9 @@ def test_the_liked_list_opens_silent_with_the_focus_on_the_list():
     frame = list_frame()
     MainFrame._show_library_screen(frame, 'TikTok', 'liked', HOME)
     assert frame.open_network.call_args.kwargs['quiet'] is True
-    frame._await_library.assert_called_once_with('TikTok', 'liked')
-    MainFrame._await_library(frame, 'TikTok', 'liked')
-    frame.results_list.SetFocus.assert_called_once_with()
+    frame._await_library.assert_called_once_with('liked')
+    MainFrame._await_library(frame, 'liked')
+    frame._enter_list.assert_called_once_with()
     assert frame.platform_data['TikTok']['player_tab'] == 'liked'
 
 

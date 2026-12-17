@@ -103,7 +103,7 @@ def test_result_player_list_and_feed_round_trip(platform):
     frame.dispatch.assert_called_with('play')
     MainFrame.return_to_results(frame)
     client.set_active.assert_called_with(False)
-    frame.activities.SetSelection.assert_called_with(2)
+    frame._show_list_screen.assert_called_with(None)
     frame.results_list.SetFocus.assert_called_once()
     MainFrame.home(frame)
     client.set_active.assert_called_with(True)

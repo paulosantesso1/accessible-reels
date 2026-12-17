@@ -127,6 +127,7 @@ class Host(PlayerPanelMixin, wx.Frame):
         self._show_start_menu = Mock()
         self.dispatch = Mock()
         self.view = object()
+        self._build_player_tabs(self)
         self._build_player()
 
     def current(self):

@@ -137,6 +137,7 @@ def use_list_helpers(frame, page=2):
     frame.activities.GetSelection.return_value = page
     for name in ('_list_on_screen', '_list_news', '_give_up_unopened_list'):
         setattr(frame, name, (lambda method: lambda *args: method(frame, *args))(getattr(MainFrame, name)))
+    frame._enter_list.side_effect = lambda: frame.results_list.SetFocus() or True
 
 
 def library_frame(active=True):
@@ -203,6 +204,24 @@ def test_small_list_opens_complete_without_waiting():
     assert '3 vídeos favoritos' in message and 'Alt+F remove dos favoritos' in message
     assert 'Ctrl+Shift+L' in message
     assert frame._library_worker is None
+
+
+def test_a_list_loaded_from_the_tabs_leaves_the_focus_there_and_says_how_to_enter_it():
+    frame, worker = library_frame()
+    frame._enter_list.side_effect = lambda: False
+    update(frame, worker, 12)
+    frame.results_list.SetFocus.assert_not_called()
+    assert 'Seta para baixo entra na lista' in frame.status.call_args.args[0]
+
+
+def test_a_tab_list_left_for_the_search_finishes_without_talking():
+    frame, worker = library_frame()
+    update(frame, worker, 12)
+    frame.status.reset_mock()
+    frame._list_kind = None  # Alt+E: the same page is now the search
+    update(frame, worker, 20, finished=True)
+    frame.status.assert_not_called()
+    assert 'Lista completa' in frame.SetStatusText.call_args.args[0]
 
 
 def test_empty_library_explains_privacy():

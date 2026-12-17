@@ -158,7 +158,7 @@ def test_results_open_the_list_and_are_announced(argument, before, message):
     frame._restore_fields.side_effect = lambda: setattr(frame, '_results', frame.platform_data['TikTok']['results'])
     raw = [{'url': item.url, 'author': item.author, 'description': item.description} for item in (FIRST, SECOND)]
     MainFrame._result(frame, 'TikTok', 'collect_search_results', argument, {'ok': True, 'results': raw})
-    frame.activities.SetSelection.assert_called_once_with(2)
+    frame._show_list_screen.assert_called_once_with()
     frame.results_list.SetFocus.assert_called_once_with()
     frame.status.assert_called_once_with(message)
 
@@ -331,7 +331,7 @@ def test_opening_the_search_starts_from_an_empty_field(host):
     frame._tiktok_follow_verification_active.return_value = False
     MainFrame.dispatch(frame, 'search')
     assert host.query_field.GetValue() == ''
-    frame.activities.SetSelection.assert_called_once_with(2)
+    frame._show_list_screen.assert_called_once_with()
 
 
 def test_a_search_with_no_results_keeps_the_text_to_be_fixed():
@@ -342,3 +342,30 @@ def test_a_search_with_no_results_keeps_the_text_to_be_fixed():
     frame.query_field.ChangeValue.assert_not_called()
     frame.query_field.Clear.assert_not_called()
     frame.query_field.SetFocus.assert_called_once_with()
+
+
+@pytest.mark.parametrize('kind, data, list_shown', [
+    ('liked', {'library': 'liked'}, True),
+    (None, {}, True),
+    (None, {'library': 'liked'}, False),
+])
+def test_a_tab_shows_only_its_list_and_the_search_never_shows_a_tabs_videos(host, kind, data, list_shown):
+    host.platform_data['TikTok'] = data
+    host.query_label, host.list_help = wx.StaticText(host), wx.StaticText(host)
+    host.player_tabs, host._sync_player_tabs = Mock(), Mock()
+    host._show_list_screen(kind)
+    for control in (host.query_label, host.query_field, host.load_more_button, host.feed_button):
+        assert control.IsShown() is (kind is None)
+    assert host.results_list.IsShown() is list_shown
+    host.activities.SetSelection.assert_called_once_with(2)
+
+
+def test_the_list_of_a_tab_stays_with_its_platform():
+    frame = Mock(_active_name='Instagram', _list_kind='liked', _list_platform='TikTok')
+    frame.activities.GetSelection.return_value = 2
+    SearchPanelMixin._leave_other_platform_list(frame)
+    frame._show_player_page.assert_called_once_with()
+    frame._show_player_page.reset_mock()
+    frame._list_kind = None  # the search follows the platform, as always
+    SearchPanelMixin._leave_other_platform_list(frame)
+    frame._show_player_page.assert_not_called()

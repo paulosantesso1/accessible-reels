@@ -22,7 +22,7 @@ from ui.download_controls import DownloadControlsMixin
 from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVAILABLE, comment_time_text,
                                 order_has_data, sort_comments)
 from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_result
-from ui.search_panel import SearchPanelMixin, merge_search_results, search_done_message
+from ui.search_panel import SEARCH_HELP, SearchPanelMixin, merge_search_results, search_done_message
 from ui.start_menu import StartMenuMixin
 from ui.sounds import MenuSoundsMixin, play as play_sound
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
@@ -306,11 +306,16 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.status_field.SetName('Status do aplicativo')
         layout.Add(self.status_field, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
         row = wx.BoxSizer(wx.HORIZONTAL)
+        side = wx.BoxSizer(wx.VERTICAL)
+        # Above the screens: the feed and the account's lists are tabs of one level.
+        side.Add(self._build_player_tabs(self.panel), 0, wx.EXPAND | wx.BOTTOM, 4)
         # Simplebook keeps secondary screens available without permanent tabs.
         self.activities = wx.Simplebook(self.panel, size=(350, -1))
         self.activities.SetMinSize((330, -1))
         self.activities.SetName('Painel atual: player, comentários, pesquisa ou chat da live')
-        row.Add(self.activities, 0, wx.EXPAND | wx.ALL, 5)
+        self.activities.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGED, self._sync_player_tabs)
+        side.Add(self.activities, 1, wx.EXPAND)
+        row.Add(side, 0, wx.EXPAND | wx.ALL, 5)
         self.content = wx.BoxSizer(wx.VERTICAL)
         self.hint = wx.StaticText(self.panel, label='Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai. A sessão salva será reutilizada quando disponível. F2 abre as Configurações.')
         self.content.Add(self.hint, 0, wx.ALL, 8)
@@ -328,6 +333,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._build_hidden_page()
         self._configure_accelerators()
         self.activities.SetSelection(self.start_menu_page)
+        self._sync_player_tabs()
         self.Bind(wx.EVT_HOTKEY, self._on_system_hotkey)
         self.Bind(wx.EVT_ACTIVATE, self._activation_changed)
         self.Bind(wx.EVT_ICONIZE, self._on_iconize)
@@ -544,14 +550,21 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         client = self.clients.get(name)
         ready = client is not None and client.ready
         self.network.SetStringSelection(name)
+        previous = self.platform_data.get(name, {}).get('player_tab')
+        if name in self.platform_data:
+            # Before anything is redrawn, or the tab being opened would jump back.
+            self.platform_data[name]['player_tab'] = kind
         if ready:
             self.open_network(quiet=True)
         else:
             self._open_library_page(name, url, after_load)
         if self._active_name != name or name not in self.clients:
+            if name in self.platform_data:
+                self.platform_data[name]['player_tab'] = previous
             return None
+        self.platform_data[name]['player_tab'] = kind
         self._reset_library_state(name)
-        self._await_library(name, kind)
+        self._await_library(kind)
         if ready:
             # The video on screen stops, as in a search.
             self.clients[name].set_active(False)
@@ -598,7 +611,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         for key in ('search_url', 'opening_profile', 'library'):
             data.pop(key, None)
         self._restore_fields()
-        self.activities.SetSelection(2)
+        self._show_list_screen(data.get('player_tab'))
         self._set_search_loading(True)
 
     def _start_library_worker(self, name, kind, profile_url):
@@ -658,8 +671,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             data['result_index'] = 0
             self._set_search_loading(False)
             self.clients[name].set_active(False)
-            self.activities.SetSelection(2)
-            self.results_list.SetFocus()
+            self._show_list_screen(kind)
+            hint = '' if self._enter_list() else 'Seta para baixo entra na lista. '
             if results:
                 play_sound('lista')
             if not results:
@@ -668,11 +681,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 return
             undo = 'Alt+F remove dos favoritos' if kind == 'favorites' else 'Alt+L descurte'
             if finished:
-                self.status(f'{len(results)} vídeos {label}. Enter abre um vídeo; nele, {undo}. '
+                self.status(f'{len(results)} vídeos {label}. {hint}Enter abre um vídeo; nele, {undo}. '
                             'Ctrl+Shift+L baixa todos.')
             else:
                 self.status(f'{len(results)} primeiros vídeos {label}. O restante carrega sozinho. '
-                            f'Enter abre um vídeo; nele, {undo}.')
+                            f'{hint}Enter abre um vídeo; nele, {undo}.')
         elif finished:
             message = f'Lista completa: {len(results)} vídeos {label}. Ctrl+Shift+L baixa todos.'
             if len(results) >= LIBRARY_LIMIT:
@@ -1116,7 +1129,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _build_search(self):
         page = wx.Panel(self.activities)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(page, label='Pesquisar vídeos:'), 0, wx.ALL, 5)
+        # The tab whose videos this screen is listing; None while it is the search.
+        self._list_kind = self._list_platform = None
+        self.query_label = wx.StaticText(page, label='Pesquisar vídeos:')
+        sizer.Add(self.query_label, 0, wx.ALL, 5)
         self.query_field = wx.TextCtrl(page, style=wx.TE_PROCESS_ENTER)
         self.query_field.SetName('Termo da pesquisa')
         self.query_field.Bind(wx.EVT_TEXT_ENTER, self.search)
@@ -1136,7 +1152,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.results_list.Bind(wx.EVT_LISTBOX, self._result_selected)
         self.results_list.Bind(wx.EVT_KEY_DOWN, self._results_key_down)
         sizer.Add(self.results_list, 1, wx.EXPAND | wx.ALL, 5)
-        sizer.Add(wx.StaticText(page, label='Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. No vídeo, Esc volta à lista; na lista, Esc volta ao feed.'), 0, wx.ALL, 5)
+        self.list_help = wx.StaticText(page, label=SEARCH_HELP)
+        sizer.Add(self.list_help, 0, wx.ALL, 5)
         self.load_more_button = wx.Button(page, label='Carregar mais resultados')
         self.load_more_button.SetName('Carregar mais resultados da pesquisa')
         self.load_more_button.Bind(wx.EVT_BUTTON, self.load_more_results)
@@ -1291,8 +1308,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         elif page == 1:
             controls = self._comment_focus_controls()
         elif page == 2:
-            controls = (self.query_field, self.results_list, getattr(self, 'load_more_button', None),
-                        getattr(self, 'feed_button', None))
+            controls = self._search_controls()
         elif page == 3:
             controls = (self.live_chat_list, self.live_chat_details_field,
                         getattr(self, 'close_live_chat_button', None))
@@ -1505,8 +1521,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 self._cycle_comment_focus(focused, event.ShiftDown())
                 return
             elif self.activities.GetSelection() == 2:
-                controls = (self.query_field, self.results_list, getattr(self, 'load_more_button', None), getattr(self, 'feed_button', None))
-                controls = tuple(c for c in controls if c is not None)
+                controls = self._search_controls()
                 try:
                     index = controls.index(focused)
                 except ValueError:
@@ -1561,7 +1576,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         controls = (
             (),  # the Player handles Tab itself, in _player_key
             (),
-            (self.query_field, self.results_list, self.load_more_button, getattr(self, 'feed_button', None)),
+            self._search_controls(),
             (self.live_chat_list, self.live_chat_details_field, getattr(self, 'close_live_chat_button', None)),
             (getattr(self, 'start_menu', None),),
             (),
@@ -1601,7 +1616,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 return
 
     def _query_key_down(self, event):
-        if event.GetKeyCode() == wx.WXK_DOWN and not event.HasAnyModifiers() and self._results:
+        if event.GetKeyCode() == wx.WXK_DOWN and not event.HasAnyModifiers() and self._results \
+                and self.results_list.IsShown():
             if self.results_list.GetSelection() == wx.NOT_FOUND:
                 self.results_list.SetSelection(0)
             self.platform_data[self._active_name]['result_index'] = self.results_list.GetSelection()
@@ -1676,6 +1692,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._restore_fields()
         if self.current() is not None:
             self._leave_start_menu()
+            self._leave_other_platform_list()
         self._refresh_session_controls()
         self.panel.Layout()
         self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
@@ -1735,6 +1752,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.current().Show()
         self._restore_fields()
         self._leave_start_menu()
+        self._leave_other_platform_list()
         self._refresh_session_controls()
         self.panel.Layout()
         if not quiet:
@@ -1830,7 +1848,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self._reply_to_selected()
             return
         if not self.platform_data.get(self._active_name, {}).get('results'):
-            self.activities.SetSelection(2)
+            self._show_list_screen()
             self.query_field.SetFocus()
             self.status('Faça uma pesquisa para carregar a lista de resultados.')
             return
@@ -1841,10 +1859,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         client.set_active(False)
         self._pending_page_focus = None
         self.current().SetCanFocus(False)
+        data = self.platform_data[self._active_name]
+        kind = data.get('library')
+        if kind:
+            data['player_tab'] = kind
         self._restore_fields()
-        self.activities.SetSelection(2)
+        self._show_list_screen(kind)
         self.results_list.SetFocus()
-        kind = self.platform_data[self._active_name].get('library')
         items = f'vídeos {LIBRARY_NAMES[kind]}' if kind in LIBRARY_NAMES else 'resultados'
         self.status(f'{len(self._results)} {items}. Enter abre; {self._feed_shortcut()} volta ao feed.')
 
@@ -1963,7 +1984,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if action == 'search':
             play_sound('pesquisar')
-            self.activities.SetSelection(2)
+            if getattr(self, '_list_kind', None) and self.activities.GetSelection() == 2:
+                self._stop_unopened_library()
+            self._show_list_screen()
             # A new search starts from an empty field; the last one stays in the list.
             self.query_field.ChangeValue('')
             self.query_field.SetFocus()
@@ -2361,7 +2384,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             else:
                 self._set_search_loading(False)
                 self.clients[name].set_active(False)
-                self.activities.SetSelection(2)
+                self._show_list_screen()
                 if self._results:
                     self.results_list.SetFocus()
                     play_sound('lista')

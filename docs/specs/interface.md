@@ -230,7 +230,7 @@ acionado; descrição e autor são atualizados em silêncio.
 
 ### Guias
 
-Pedido depois dos três blocos. No topo do Player, antes de Voltar, fica um
+Pedido depois dos três blocos. No topo, antes de Voltar, fica um
 controle de guias nativo: **Feed inicial**, **Vídeos curtidos** e **Vídeos
 favoritos**. Seta para a direita e para a esquerda trocam de guia, e trocar
 executa a ação que já existe: voltar ao feed, Alt+Shift+L ou Alt+Shift+F. As
@@ -240,6 +240,16 @@ vídeos curtidos." Curtidos existe no TikTok e no YouTube Shorts; favoritos, só
 no TikTok. A guia selecionada acompanha o que está aberto, inclusive quando a
 lista foi aberta pelo atalho. Ctrl+Home leva às guias; ao entrar no Player, o
 foco continua indo para a descrição.
+
+As três guias estão no mesmo nível, e o que vem abaixo é o conteúdo da guia
+escolhida: os controles do Player no feed, e só a lista de vídeos em curtidos e
+favoritos. A lista não fica dentro da Pesquisa: não tem campo, "Carregar mais
+resultados" nem "Voltar ao feed" (a guia Feed inicial e Esc fazem isso). A
+Pesquisa é outra tela, sem guias, e não mostra os vídeos de uma guia.
+
+Trocar de guia com as setas deixa o foco nas guias. Seta para baixo ou Tab entra na
+lista, e seta para cima no primeiro vídeo volta às guias. Pelo atalho, o foco vai
+direto para a lista, a não ser que já esteja nas guias.
 
 ### Atalho no nome do botão
 
@@ -286,8 +296,8 @@ lista e botões, e Enter aciona o botão. A lista fica com as setas até a prime
 ou a última linha; depois da última, a seta para baixo chega a "Carregar mais
 resultados". Num vídeo aberto por uma lista, Esc volta a ela, como Ctrl+R.
 
-Curtidos e favoritos usam a mesma tela e as mesmas teclas. O foco vai para a lista
-assim que o carregamento começa, e o nome dela diz o que mostra ("Vídeos
+Curtidos e favoritos usam as mesmas teclas na lista, dentro da própria guia (ver
+Guias). O nome da lista diz o que ela mostra ("Vídeos
 curtidos", "Vídeos favoritos" ou "Resultados da pesquisa"). O restante dessas
 listas carrega sozinho, sem o botão de carregar mais. Sair antes de a lista abrir
 desiste dela. Elas são carregadas, não pesquisadas: o aviso é "Carregando seus

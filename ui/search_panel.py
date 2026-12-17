@@ -9,6 +9,7 @@ from app_logging import get_logger
 from instagram.search import normalize_reel_results
 from kwai.search import normalize_kwai_results
 from tiktok.search import normalize_search_results
+from ui.player_panel import turn_page
 from ui.sounds import play as play_sound
 from youtube.search import normalize_youtube_results
 
@@ -42,6 +43,10 @@ def search_done_message(total, added=None):
     return f'Pesquisa concluída. {count}. Use as setas para escolher e Enter para abrir.'
 
 
+SEARCH_HELP = ('Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. '
+               'No vídeo, Esc volta à lista; na lista, Esc volta ao feed.')
+TAB_LIST_HELP = ('Seta para baixo entra na lista e seta para cima volta às guias. Enter abre o vídeo. '
+                 'No vídeo, Esc volta à lista; na lista, Esc volta ao feed.')
 LIST_NAMES = {'liked': 'Vídeos curtidos', 'favorites': 'Vídeos favoritos'}
 
 
@@ -54,17 +59,57 @@ class SearchPanelMixin:
         # Liked and saved videos are loaded, not searched for.
         progress = f'Carregando {name[0].lower()}{name[1:]}' if kind in LIST_NAMES else 'Pesquisa em andamento'
         self.search_progress_label.SetLabel(f'{progress}...')
+        self.results_list.Show(kind not in LIST_NAMES or getattr(self, '_list_kind', None) is not None)
         self.search_progress_label.SetName(progress)
         self.search_progress.SetName(progress)
 
-    def _await_library(self, name, kind):
-        """Put the focus on the list that is about to be filled."""
-        self.platform_data[name]['player_tab'] = kind
-        self._name_results(kind)
+    def _show_list_screen(self, kind=None):
+        """Show the search or, given a kind, only the list of that tab.
+
+        Both use the same list, but a tab has nothing to search for: there the
+        screen is the content of the tab, on the same level as the feed.
+        """
+        self._list_kind = kind
+        self._list_platform = self._active_name if kind else None
+        for control in (self.query_label, self.query_field, self.load_more_button, self.feed_button):
+            control.Show(kind is None)
+        # The videos of a tab are not results of a search that was never made.
+        self.results_list.Show(bool(kind) or 'library' not in self.platform_data.get(self._active_name, {}))
+        self.list_help.SetLabel(TAB_LIST_HELP if kind else SEARCH_HELP)
+        self.list_help.Wrap(320)
+        turn_page(self.activities, 2, self.player_tabs)
+        self._sync_player_tabs()
+        self.query_field.GetParent().Layout()
+
+    def _leave_other_platform_list(self):
+        """A tab's list belongs to its platform: another one starts at its Player."""
+        if (self.activities.GetSelection() != 2 or getattr(self, '_list_kind', None) is None
+                or self._list_platform == self._active_name):
+            return
+        self._list_kind = self._list_platform = None
+        if self._show_player_page():
+            self._focus_player_top()
+
+    def _enter_list(self):
+        """Focus the list, unless the person is on the tabs. True when the list has it.
+
+        Changing tabs with the arrows must not take the focus away from them.
+        """
+        if self.player_tabs.HasFocus():
+            return False
         self.results_list.SetFocus()
+        return True
+
+    def _await_library(self, kind):
+        """Name the list that is about to be filled and, if asked for directly, go to it."""
+        self._name_results(kind)
+        self._enter_list()
 
     def _list_on_screen(self, name):
-        return name == self._active_name and self.activities.GetSelection() == 2
+        if name != self._active_name or self.activities.GetSelection() != 2:
+            return False
+        # A tab's list left for the search goes on loading, but out of sight.
+        return getattr(self, '_list_kind', None) is not None or 'library' not in self.platform_data.get(name, {})
 
     def _list_news(self, name, message):
         """Speak about a list only while it is on screen; elsewhere the status bar keeps it."""
@@ -192,8 +237,9 @@ class SearchPanelMixin:
 
     def _search_controls(self):
         """Controls that can take the focus now, top to bottom."""
-        return [control for control in (self.query_field, self.results_list, self.load_more_button, self.feed_button)
-                if control.IsShown() and control.IsEnabled()]
+        controls = (getattr(self, 'player_tabs', None), self.query_field, self.results_list,
+                    self.load_more_button, self.feed_button)
+        return [control for control in controls if control is not None and control.IsShown() and control.IsEnabled()]
 
     def _search_key(self, event, focused):
         """Arrows and Enter on the search screen. True when the key was used."""

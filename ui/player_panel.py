@@ -203,7 +203,53 @@ class SliderAccessible(wx.Accessible):
         return (wx.ACC_OK, self.value) if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
 
 
+def turn_page(book, index, tabs):
+    """Show another screen without taking the focus away from the tabs above it.
+
+    wx focuses the page it shows. For someone moving along the tabs that would
+    read the first control of each one and end the walk; a page that cannot
+    take the focus while it is being shown leaves it where it is.
+    """
+    if tabs is None or not tabs.HasFocus() or book.GetSelection() == index:
+        book.SetSelection(index)
+        return
+    page = book.GetPage(index)
+    page.Disable()
+    try:
+        quiet = wx.LogNull()  # wx logs the focus it could not set
+        book.SetSelection(index)
+        del quiet
+    finally:
+        page.Enable()
+
+
 class PlayerPanelMixin:
+    def _build_player_tabs(self, parent):
+        """The feed and the account's lists, above the screen that shows the chosen one.
+
+        A native tab control, so the screen reader says "guia" and the arrows
+        move sideways as in any other. Its pages are empty: the Player or the
+        list below is the content. It stays out of those screens so that going
+        from one to the other never takes the focus from the tabs.
+        """
+        self.player_tabs = wx.Notebook(parent)
+        self.player_tabs.SetName('Guias')
+        for label, _kind in PLAYER_TABS:
+            self.player_tabs.AddPage(wx.Panel(self.player_tabs), label)
+        self.player_tabs.SetMinSize((-1, self.player_tabs.GetCharHeight() * 2 + 4))
+        self.player_tabs.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._player_tab_changed)
+        return self.player_tabs
+
+    def _sync_player_tabs(self, event=None):
+        """The tabs are there for the Player and for the lists, and for no other screen."""
+        if event is not None:
+            event.Skip()
+        page = self.activities.GetSelection()
+        shown = page == 0 or (page == 2 and getattr(self, '_list_kind', None) is not None)
+        if self.player_tabs.IsShown() != shown:
+            self.player_tabs.Show(shown)
+            self.player_tabs.GetParent().Layout()
+
     def _build_player(self):
         page = wx.Panel(self.activities)
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -244,16 +290,10 @@ class PlayerPanelMixin:
             control.Bind(wx.EVT_SLIDER, self._player_slider_dragged)
             return add(control, kind, parent_sizer)
 
-        # A native tab control, so the screen reader says "guia" and the arrows
-        # move sideways as in any other. Its pages are empty: the Player below
-        # is the content of whichever tab is selected.
-        self.player_tabs = wx.Notebook(page)
-        self.player_tabs.SetName('Guias')
-        for label, _kind in PLAYER_TABS:
-            self.player_tabs.AddPage(wx.Panel(self.player_tabs), label)
-        self.player_tabs.SetMinSize((-1, self.player_tabs.GetCharHeight() * 2 + 4))
-        self.player_tabs.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._player_tab_changed)
-        add(self.player_tabs, 'tabs', sizer)
+        # Outside this page, but the first stop of the Player all the same.
+        self._player_actions[self.player_tabs] = 'tabs'
+        self._player_order.append(self.player_tabs)
+        self.player_tabs.Bind(wx.EVT_SET_FOCUS, self._player_focused)
 
         self.back_button = button(page, 'Voltar', 'back', sizer)
         self.search_button = button(page, 'Pesquisar', 'search', sizer)
@@ -284,6 +324,9 @@ class PlayerPanelMixin:
 
     def _player_controls(self):
         """Controls that can take the focus now, top to bottom."""
+        if self.activities.GetSelection() == 2:
+            # On the tabs of a list: what comes below them is the list.
+            return self._search_controls()
         return [control for control in self._player_order if control.IsShown() and control.IsEnabled()]
 
     def _player_invoke(self, control):
@@ -368,7 +411,8 @@ class PlayerPanelMixin:
 
     def _player_key(self, event, focused):
         """Arrow, Tab and Enter handling for the Player. True when the key was used."""
-        if self.activities.GetSelection() != 0 or focused not in self._player_actions:
+        page = self.activities.GetSelection()
+        if focused not in self._player_actions or not (page == 0 or page == 2 and focused is self.player_tabs):
             return False
         key = event.GetKeyCode()
         if key == wx.WXK_TAB and not event.ControlDown() and not event.AltDown():
@@ -589,7 +633,7 @@ class PlayerPanelMixin:
             self.activities.SetSelection(self.hidden_page)
             self.hidden_page_panel.SetFocus()
             return False
-        self.activities.SetSelection(0)
+        turn_page(self.activities, 0, getattr(self, 'player_tabs', None))
         return True
 
     def _keep_interface_hidden(self, hidden):
@@ -646,7 +690,13 @@ class PlayerPanelMixin:
             self.player_tabs.ChangeSelection(max(event.GetOldSelection(), 0))
             self.status(refusal)
             return
-        self._open_player_tab(event.GetSelection())
+        # After the control finished changing: opening a tab redraws this one.
+        wx.CallAfter(self._open_changed_tab, event.GetSelection())
+
+    def _open_changed_tab(self, index):
+        """Open the tab the person stopped at; one only passed through is skipped."""
+        if not self._closing_app and self.player_tabs.GetSelection() == index:
+            self._open_player_tab(index)
 
     def _open_player_tab(self, index):
         """Run the action that already exists for the tab: the feed or one of the lists."""
