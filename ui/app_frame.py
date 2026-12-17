@@ -107,8 +107,8 @@ def instagram_fallback_queries(query):
 
 
 LIBRARY_NAMES = {'liked': 'curtidos', 'favorites': 'favoritos'}
-LIBRARY_FIRST_BATCH = 50
-LIBRARY_FIRST_WAIT = 25  # seconds to wait for the first batch before opening with what exists
+LIBRARY_FIRST_BATCH = 10  # the network's first page is enough to open the list
+LIBRARY_FIRST_WAIT = 6  # seconds to wait for the first batch before opening with what exists
 YOUTUBE_LIKED_URL = 'https://www.youtube.com/playlist?list=LL'
 
 
@@ -522,47 +522,73 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.status('O Instagram não permite listar os vídeos curtidos ou salvos. '
                         'Use Ctrl+1 para o TikTok ou Ctrl+3 para o YouTube.')
             return
-        client = self.clients.get('TikTok')
-        if client and client.pending:
-            self.status('Aguarde o comando anterior.')
+        ready = self._show_library_screen('TikTok', kind, PLATFORM_URLS['TikTok'],
+                                          lambda: self.dispatch('own_profile', kind))
+        if ready is None:
             return
-        label = LIBRARY_NAMES[kind]
+        self.status(f'Carregando seus vídeos {LIBRARY_NAMES[kind]} do TikTok...')
+        if ready and not self.clients['TikTok'].read_own_profile(
+                lambda url: self._own_profile_read(kind, url)):
+            self._own_profile_read(kind, None)
+
+    def _show_library_screen(self, name, kind, url, after_load=None):
+        """Put the empty list on screen at once, whatever the visible page is doing.
+
+        True when the platform's page was already open: it is kept, silent, and
+        the list comes from a hidden page. False when it had to be opened at
+        `url`. None when the platform could not be shown.
+        """
         self._cancel_library()
-        self.network.SetStringSelection('TikTok')
+        if getattr(self, '_live_chat_open', False) is True:
+            self._close_live_chat(notify=False)
+        client = self.clients.get(name)
+        ready = client is not None and client.ready
+        self.network.SetStringSelection(name)
+        if ready:
+            self.open_network(quiet=True)
+        else:
+            self._open_library_page(name, url, after_load)
+        if self._active_name != name or name not in self.clients:
+            return None
+        self._reset_library_state(name)
+        self._await_library(name, kind)
+        if ready:
+            # The video on screen stops, as in a search.
+            self.clients[name].set_active(False)
+        return ready
+
+    def _open_library_page(self, name, url, after_load):
         self.open_network(
-            url=PLATFORM_URLS['TikTok'],
-            after_load=lambda: self.dispatch('own_profile', kind)
-            if self._active_name == 'TikTok' and not self._closing_app else None,
+            url=url,
+            after_load=lambda: after_load()
+            if after_load and self._active_name == name and not self._closing_app else None,
             quiet=True,
         )
-        if self._active_name != 'TikTok' or 'TikTok' not in self.clients:
+
+    def _own_profile_read(self, kind, profile_url):
+        """The open page told whose account it is, or the feed is loaded to ask there."""
+        if (self._closing_app or not self._list_on_screen('TikTok')
+                or self.platform_data['TikTok'].get('player_tab') != kind):
             return
-        self._reset_library_state('TikTok')
-        self._await_library('TikTok', kind)
-        self.status(f'Procurando seus vídeos {label} no TikTok...')
+        if profile_url:
+            self._start_library_worker('TikTok', kind, profile_url)
+        elif self.clients['TikTok'].pending:
+            # Leaving the page now would report that command as a failure.
+            wx.CallLater(300, self._own_profile_read, kind, None)
+        else:
+            self._open_library_page('TikTok', PLATFORM_URLS['TikTok'],
+                                    lambda: self.dispatch('own_profile', kind))
 
     def _open_youtube_library(self, kind):
-        """Liked Shorts: the main page loads the playlist silently, a hidden page lists it."""
+        """Liked Shorts, listed by a hidden page while the visible one stays where it is."""
         if kind != 'liked':
             self.status('No YouTube Shorts só existe a lista de curtidos. Use Alt+Shift+L.')
             return
-        client = self.clients.get('YouTube')
-        if client and client.pending:
-            self.status('Aguarde o comando anterior.')
+        if self._show_library_screen('YouTube', kind, YOUTUBE_LIKED_URL) is None:
             return
-        self._cancel_library()
-        self.network.SetStringSelection('YouTube')
-        self.open_network(
-            url=YOUTUBE_LIKED_URL,
-            after_load=lambda: self._start_library_worker('YouTube', kind, YOUTUBE_LIKED_URL)
-            if self._active_name == 'YouTube' and not self._closing_app else None,
-            quiet=True,
-        )
-        if self._active_name != 'YouTube' or 'YouTube' not in self.clients:
-            return
-        self._reset_library_state('YouTube')
-        self._await_library('YouTube', kind)
-        self.status('Procurando os Shorts que você curtiu no YouTube...')
+        self.status('Carregando os Shorts que você curtiu no YouTube...')
+        # The address is always the same, so nothing has to be read from the page first.
+        self._start_library_worker('YouTube', kind, YOUTUBE_LIKED_URL)
 
     def _reset_library_state(self, name):
         data = self.platform_data[name]
@@ -596,9 +622,6 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self._library_worker = None
             self._set_search_loading(False)
             self.status('Não foi possível carregar a lista.')
-            return
-        self.status(f'Carregando seus vídeos {LIBRARY_NAMES[kind]}. A lista abre quando os primeiros '
-                    f'{LIBRARY_FIRST_BATCH} estiverem prontos.')
 
     def _cancel_library(self):
         worker = getattr(self, '_library_worker', None)
@@ -648,8 +671,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 self.status(f'{len(results)} vídeos {label}. Enter abre um vídeo; nele, {undo}. '
                             'Ctrl+Shift+L baixa todos.')
             else:
-                self.status(f'{len(results)} vídeos {label} prontos; o restante continua carregando em '
-                            f'segundo plano. Enter abre um vídeo; nele, {undo}.')
+                self.status(f'{len(results)} primeiros vídeos {label}. O restante carrega sozinho. '
+                            f'Enter abre um vídeo; nele, {undo}.')
         elif finished:
             message = f'Lista completa: {len(results)} vídeos {label}. Ctrl+Shift+L baixa todos.'
             if len(results) >= LIBRARY_LIMIT:
@@ -1821,7 +1844,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._restore_fields()
         self.activities.SetSelection(2)
         self.results_list.SetFocus()
-        self.status(f'{len(self._results)} resultados. Enter abre; {self._feed_shortcut()} volta ao feed.')
+        kind = self.platform_data[self._active_name].get('library')
+        items = f'vídeos {LIBRARY_NAMES[kind]}' if kind in LIBRARY_NAMES else 'resultados'
+        self.status(f'{len(self._results)} {items}. Enter abre; {self._feed_shortcut()} volta ao feed.')
 
     def reload(self, event=None):
         if self.current():
@@ -2541,7 +2566,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                                     lambda: self.dispatch('play') if name == self._active_name else None)
         self._reset_player_video(name)
         self.focus_controls()
-        self.status(f'Abrindo vídeo. Esc volta aos resultados; {self._feed_shortcut()} volta ao feed.')
+        self.status(f'Abrindo vídeo. Esc volta à lista; {self._feed_shortcut()} volta ao feed.')
 
     def _closing(self, event):
         self._closing_app = True

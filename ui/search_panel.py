@@ -51,6 +51,11 @@ class SearchPanelMixin:
         name = LIST_NAMES.get(kind, 'Resultados da pesquisa')
         if self.results_list.GetName() != name:
             self.results_list.SetName(name)
+        # Liked and saved videos are loaded, not searched for.
+        progress = f'Carregando {name[0].lower()}{name[1:]}' if kind in LIST_NAMES else 'Pesquisa em andamento'
+        self.search_progress_label.SetLabel(f'{progress}...')
+        self.search_progress_label.SetName(progress)
+        self.search_progress.SetName(progress)
 
     def _await_library(self, name, kind):
         """Put the focus on the list that is about to be filled."""

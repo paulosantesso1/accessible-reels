@@ -1,5 +1,6 @@
 // Retain only video metadata from TikTok feed responses, never account data,
-// and whether TikTok accepted a social action (path, action and outcome only).
+// whether TikTok accepted a social action (path, action and outcome only), and
+// how many videos each list has sent and whether it has more.
 (() => {
   if (window.__accessibleMediaItems) return;
   const items = new Map();
@@ -12,6 +13,14 @@
     if (action === null) return;
     commits.push({path: url.pathname, action, ok: body?.status_code === 0, at: Date.now()});
     while (commits.length > 20) commits.shift();
+  };
+  const lists = new Map();
+  window.__accessibleLists = lists;
+  const recordList = (value, body) => {
+    if (!body || typeof body.hasMore !== 'boolean') return;
+    const path = new URL(value, location.href).pathname;
+    const sent = Array.isArray(body.itemList) ? body.itemList.length : 0;
+    lists.set(path, {count: (lists.get(path)?.count || 0) + sent, more: body.hasMore});
   };
   const remember = root => {
     const queue = [root];
@@ -37,7 +46,7 @@
     const response = await originalFetch.apply(this, args);
     const url = response.url || args[0]?.url || args[0];
     if (relevant(url)) {
-      response.clone().json().then(body => { remember(body); recordCommit(url, body); }).catch(() => {});
+      response.clone().json().then(body => { recordList(url, body); remember(body); recordCommit(url, body); }).catch(() => {});
     }
     return response;
   };
@@ -46,6 +55,7 @@
     if (relevant(url)) this.addEventListener('load', () => {
       try {
         const body = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
+        recordList(url, body);
         remember(body);
         recordCommit(url, body);
       } catch (_) {}

@@ -479,6 +479,7 @@
     async function isShort(id) {
         try {
             const response = await fetch(`/shorts/${id}`, {method: "HEAD", redirect: "manual", credentials: "include"});
+            if (response.status === 429) return null;
             return response.type === "basic" && response.status === 200;
         } catch (_error) {
             return null;
@@ -490,7 +491,7 @@
         let state = window.__accessibleLibrary;
         if (!state || state.kind !== kind) {
             state = window.__accessibleLibrary = {
-                kind, seen: new Set(), order: 0, queue: [], shorts: new Map(), idle: 0, started: Date.now()
+                kind, seen: new Set(), cards: 0, order: 0, queue: [], shorts: new Map(), idle: 0, started: Date.now()
             };
         }
         const rows = () => [...document.querySelectorAll("yt-lockup-view-model, ytd-playlist-video-renderer")];
@@ -498,6 +499,9 @@
         while (!rows().length && Date.now() - state.started < 20000) await sleep(250);
         if (!rows().length) throw new Error("Não encontrei os vídeos que você curtiu. Verifique se está logado no YouTube (F6).");
         const before = state.seen.size;
+        // With nothing left to check, give the page asked for by the last call time to arrive.
+        const deadline = Date.now() + 900;
+        while (!state.queue.length && rows().length <= state.cards && Date.now() < deadline) await sleep(50);
         for (const row of rows()) {
             const href = (row.querySelector('a[href*="watch?v="]') || {getAttribute: () => ""}).getAttribute("href") || "";
             const id = (href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1];
@@ -529,9 +533,9 @@
         if (!done) {
             // The playlist loads its next page when the last card reaches the viewport.
             const all = rows();
+            state.cards = all.length;
             if (all.length) all[all.length - 1].scrollIntoView({block: "end"});
             window.scrollBy(0, window.innerHeight);
-            await sleep(700);
         }
         const results = [...state.shorts.entries()].sort((a, b) => a[0] - b[0])
             .map(entry => entry[1]).slice(0, LIBRARY_LIMIT);

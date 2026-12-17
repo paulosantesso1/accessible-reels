@@ -1,6 +1,8 @@
 """Page-side listing of the logged-in account's liked and saved TikTok videos."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from tests.test_video_dom import browser, install_embedded_tiktok, load_tiktok_page, page  # noqa: F401
 
 PROFILE = """<!doctype html><body>
@@ -115,3 +117,21 @@ def test_missing_tab_reports_a_login_hint(page):
     result = page.evaluate('command("library_step", "liked")')
     assert result['ok'] is False
     assert 'Curtidos' in result['error']
+
+
+def test_the_list_ends_as_soon_as_tiktok_says_there_is_no_more(page):
+    load_tiktok_page(page, '/@ana', PROFILE)
+    install_embedded_tiktok(page)
+    page.evaluate("window.__accessibleLists = new Map([['/api/user/collect/item_list/', {count: 3, more: false}]])")
+    step = page.evaluate('command("library_step", "favorites")')
+    assert step['done'] is True and len(step['results']) == 3
+
+
+def test_only_the_size_and_the_end_of_a_list_are_kept(page):
+    load_tiktok_page(page, '/@ana', PROFILE)
+    page.evaluate("""() => { window.fetch = async () => new Response(JSON.stringify(
+      {itemList: [{id: '1'}, {id: '2'}], hasMore: false}), {headers: {'content-type': 'application/json'}}); }""")
+    page.evaluate(Path('ui/web_scripts/media_capture.js').read_text(encoding='utf-8'))
+    page.evaluate("fetch('https://www.tiktok.com/api/favorite/item_list/?secUid=x')")
+    page.wait_for_function('window.__accessibleLists.size === 1')
+    assert page.evaluate('[...window.__accessibleLists]') == [['/api/favorite/item_list/', {'count': 2, 'more': False}]]

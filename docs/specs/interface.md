@@ -290,7 +290,10 @@ Curtidos e favoritos usam a mesma tela e as mesmas teclas. O foco vai para a lis
 assim que o carregamento começa, e o nome dela diz o que mostra ("Vídeos
 curtidos", "Vídeos favoritos" ou "Resultados da pesquisa"). O restante dessas
 listas carrega sozinho, sem o botão de carregar mais. Sair antes de a lista abrir
-desiste dela.
+desiste dela. Elas são carregadas, não pesquisadas: o aviso é "Carregando seus
+vídeos curtidos do TikTok...". Trocar de guia começa a carregar na hora, mesmo com
+um comando em andamento, sem recarregar o feed. A lista abre com a primeira página
+que a rede enviar (10 vídeos ou mais, ou o que houver depois de 6 segundos).
 
 Uma página aberta só para listar vídeos (pesquisa, carregar mais, perfil, curtidos
 e favoritos) não toca nada, desde o primeiro instante. O silêncio acaba quando a

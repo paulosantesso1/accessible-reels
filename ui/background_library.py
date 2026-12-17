@@ -8,7 +8,10 @@ from ui.background_follow import SILENT_PAGE
 from ui.webview_client import WebViewClient
 
 TOTAL_TIMEOUT_MS = 300000
-STEP_PAUSE_MS = 300
+STEP_PAUSE_MS = 50
+SETTLE_MS = 200
+# How many times the site may replace the document before the first answer.
+MAX_RESTARTS = 3
 
 
 class BackgroundLibrary:
@@ -30,6 +33,8 @@ class BackgroundLibrary:
         self.on_error = on_error
         self.done = False
         self.started = False
+        self.restarts = 0
+        self.step_generation = None
         self.timer = None
         self.load_timer = None
         self.host = wx.Panel(parent, size=(1000, 800))
@@ -56,12 +61,12 @@ class BackgroundLibrary:
     def loaded(self):
         if self.done or self.started:
             return
-        # TikTok often replaces the first profile document with a second one at
-        # the same URL; start only after that replacement has settled.
+        # TikTok may replace the first profile document with a second one at the
+        # same URL. Start early anyway: a step cut short by it runs again.
         if self.load_timer:
             self.load_timer.Stop()
         generation = self.client.generation
-        self.load_timer = wx.CallLater(1200, self._start_after_settled_load, generation)
+        self.load_timer = wx.CallLater(SETTLE_MS, self._start_after_settled_load, generation)
 
     def _start_after_settled_load(self, generation):
         self.load_timer = None
@@ -77,6 +82,7 @@ class BackgroundLibrary:
     def _step(self):
         if self.done:
             return
+        self.step_generation = self.client.generation
         self.client.execute(self.action, self._argument(), self._stepped)
 
     def _argument(self):
@@ -86,14 +92,26 @@ class BackgroundLibrary:
         if self.done:
             return
         if result.get('ok') is not True:
+            if self._restart_on_new_document():
+                return
             self.failed(result.get('error') or 'A página não respondeu.')
             return
+        self.restarts = MAX_RESTARTS
         finished = bool(result.get('done'))
         self.on_update(self, result.get('results') or [], finished)
         if finished:
             self._finished()
         else:
             wx.CallLater(STEP_PAUSE_MS, self._step)
+
+    def _restart_on_new_document(self):
+        """Begin again when the site replaced the page before anything was listed."""
+        if self.restarts >= MAX_RESTARTS or self.client.generation == self.step_generation:
+            return False
+        self.restarts += 1
+        self.started = False
+        self.loaded()
+        return True
 
     def _finished(self):
         self.close()

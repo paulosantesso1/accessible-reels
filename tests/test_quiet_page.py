@@ -137,7 +137,7 @@ def test_the_search_on_the_visible_page_opens_it_silent():
 
 def test_the_liked_list_opens_silent_with_the_focus_on_the_list():
     frame = list_frame()
-    MainFrame.open_library(frame, 'liked')
+    MainFrame._show_library_screen(frame, 'TikTok', 'liked', HOME)
     assert frame.open_network.call_args.kwargs['quiet'] is True
     frame._await_library.assert_called_once_with('TikTok', 'liked')
     MainFrame._await_library(frame, 'TikTok', 'liked')
@@ -150,6 +150,7 @@ def test_the_list_is_named_after_what_it_shows():
     frame.results_list.GetName.return_value = 'Resultados da pesquisa'
     MainFrame._name_results(frame, 'liked')
     frame.results_list.SetName.assert_called_once_with('Vídeos curtidos')
+    frame.search_progress_label.SetLabel.assert_called_once_with('Carregando vídeos curtidos...')
     frame.results_list.SetName.reset_mock()
     MainFrame._name_results(frame)
     frame.results_list.SetName.assert_not_called()

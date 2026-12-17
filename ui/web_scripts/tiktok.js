@@ -1692,16 +1692,20 @@
   }
 
   // The logged-in account's own profile link is in the side navigation.
+  function ownProfileUrl() {
+    const link = document.querySelector('[data-e2e="nav-profile"]');
+    const handle = ((link && link.getAttribute("href")) || "").match(/^\/(@[^/?#]+)/)?.[1];
+    return handle ? `https://www.tiktok.com/${handle}` : null;
+  }
   async function ownProfile() {
     const deadline = Date.now() + 10000;
-    let handle = "";
-    while (!handle && Date.now() < deadline) {
-      const link = document.querySelector('[data-e2e="nav-profile"]');
-      handle = ((link && link.getAttribute("href")) || "").match(/^\/(@[^/?#]+)/)?.[1] || "";
-      if (!handle) await sleep(250);
+    let url = ownProfileUrl();
+    while (!url && Date.now() < deadline) {
+      await sleep(250);
+      url = ownProfileUrl();
     }
-    if (!handle) throw new Error("Entre na sua conta do TikTok pela página (F6) para ver seus vídeos.");
-    return {profile_url: `https://www.tiktok.com/${handle}`};
+    if (!url) throw new Error("Entre na sua conta do TikTok pela página (F6) para ver seus vídeos.");
+    return {profile_url: url};
   }
 
   // Profile tabs of the logged-in account. The activity panel has buttons with
@@ -1709,11 +1713,13 @@
   const LIBRARY_TABS = {
     liked: {
       item: '[data-e2e="user-liked-item"]',
+      source: "/api/favorite/item_list/",
       tab: () => document.querySelector('[data-e2e="liked-tab"]') || findProfileTab(/^(curtid|liked)/i),
       name: "Curtidos"
     },
     favorites: {
       item: '[data-e2e="favorites-item"]',
+      source: "/api/user/collect/item_list/",
       tab: () => document.querySelector('[data-e2e="favorites-tab"]') || findProfileTab(/^(favorit|saved|salvo)/i),
       name: "Favoritos"
     }
@@ -1728,7 +1734,8 @@
 
   // One short step of a progressive listing. The page keeps its own state, so
   // the caller can poll while the list is already in use: open the tab once,
-  // then every call harvests the cards in view and scrolls for more.
+  // then every call harvests the cards in view and scrolls for more. TikTok's own
+  // answer tells when the list is over; without it, several calls with nothing new do.
   async function libraryStep(kind) {
     const spec = LIBRARY_TABS[kind];
     if (!spec) throw new Error("Lista desconhecida.");
@@ -1736,11 +1743,14 @@
     if (!state || state.kind !== kind) {
       state = window.__accessibleLibrary = {kind, items: new Map(), idle: 0, opened: false};
     }
+    const sent = () => window.__accessibleLists?.get(spec.source);
+    const ended = () => sent()?.more === false;
+    const complete = () => ended() && state.items.size >= sent().count;
+    let deadline = Date.now() + 10000;
     if (!state.opened) {
-      let deadline = Date.now() + 10000;
       let tab = spec.tab();
       while (!tab && Date.now() < deadline) {
-        await sleep(250);
+        await sleep(50);
         tab = spec.tab();
       }
       if (!tab) throw new Error(`Não encontrei a aba ${spec.name} no seu perfil. Verifique se está logado (F6).`);
@@ -1748,12 +1758,28 @@
         try { await trustedClick(tab); } catch (_error) { tab.click(); }
       }
       deadline = Date.now() + 10000;
-      while (!document.querySelector(spec.item) && Date.now() < deadline) await sleep(250);
+      while (!document.querySelector(spec.item) && !ended() && Date.now() < deadline) await sleep(50);
       state.opened = true;
     }
     const before = state.items.size;
-    const items = [...document.querySelectorAll(spec.item)];
-    for (const item of items) {
+    harvestLibrary(spec, state);
+    deadline = Date.now() + 1200;
+    while (state.items.size === before && !complete() && Date.now() < deadline) {
+      await sleep(50);
+      harvestLibrary(spec, state);
+    }
+    if (state.items.size > before) state.idle = 0; else state.idle += 1;
+    const done = state.items.size >= LIBRARY_LIMIT || complete() || (ended() && state.idle > 0) || state.idle >= 5;
+    if (!done) {
+      // TikTok loads more cards only when the last row reaches the viewport.
+      [...document.querySelectorAll(spec.item)].pop()?.scrollIntoView({block: "end"});
+      window.scrollBy(0, window.innerHeight);
+    }
+    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done};
+  }
+
+  function harvestLibrary(spec, state) {
+    for (const item of document.querySelectorAll(spec.item)) {
       const anchor = item.querySelector('a[href*="/video/"]');
       if (!anchor) continue;
       let url;
@@ -1770,15 +1796,6 @@
                                     anchor.getAttribute("aria-label") || anchor.title || "")
       });
     }
-    if (state.items.size > before) state.idle = 0; else state.idle += 1;
-    const done = state.items.size >= LIBRARY_LIMIT || state.idle >= 5;
-    if (!done) {
-      // TikTok loads more cards only when the last row reaches the viewport.
-      if (items.length) items[items.length - 1].scrollIntoView({block: "end"});
-      window.scrollBy(0, window.innerHeight);
-      await sleep(700);
-    }
-    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done};
   }
 
   async function leavePhotoPosts(action) {
@@ -2282,6 +2299,7 @@
 
   // The Player reads the position of this video outside the command queue.
   globalThis.__accessibleActiveVideo = activeVideo;
+  globalThis.__accessibleOwnProfile = ownProfileUrl;
   globalThis.__accessibleLikeState = () =>
     readState(findNearVideo(LIKE_SELECTORS), /descurtir|unlike|remove like/i, /curtir|like/i);
   globalThis.__accessibleFavoriteState = () =>

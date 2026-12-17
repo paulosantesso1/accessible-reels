@@ -54,24 +54,56 @@ def test_download_list_shortcut_starts_batch_download():
     frame.start_list_download.assert_called_once_with()
 
 
+def use_library_screen(frame, ready):
+    """Run the real steps that open the list screen."""
+    use_list_helpers(frame)
+    for client in frame.clients.values():
+        client.ready = ready
+    for name in ('_show_library_screen', '_open_library_page', '_own_profile_read', '_await_library'):
+        setattr(frame, name, (lambda method: lambda *args: method(frame, *args))(getattr(MainFrame, name)))
+
+
 def test_open_library_loads_home_then_asks_for_own_profile():
     frame = mock_frame()
+    use_library_screen(frame, ready=False)
     MainFrame.open_library(frame, 'liked')
     frame.network.SetStringSelection.assert_called_once_with('TikTok')
     kwargs = frame.open_network.call_args.kwargs
-    assert kwargs['url'] == PLATFORM_URLS['TikTok']
+    assert kwargs['url'] == PLATFORM_URLS['TikTok'] and kwargs['quiet'] is True
     kwargs['after_load']()
     frame.dispatch.assert_called_once_with('own_profile', 'liked')
     frame._reset_library_state.assert_called_once_with('TikTok')
-    assert 'curtidos' in frame.status.call_args.args[0]
+    assert frame.status.call_args.args[0] == 'Carregando seus vídeos curtidos do TikTok...'
 
 
-def test_open_library_waits_for_a_pending_command():
+def test_an_open_page_is_kept_and_the_list_starts_even_during_a_command():
     frame = mock_frame()
-    frame.clients['TikTok'].pending = {'action': 'next'}
+    frame.clients['TikTok'].pending = {'action': 'refresh_info'}
+    use_library_screen(frame, ready=True)
     MainFrame.open_library(frame, 'favorites')
-    frame.open_network.assert_not_called()
-    frame.status.assert_called_once()
+    frame.open_network.assert_called_once_with(quiet=True)
+    frame.clients['TikTok'].set_active.assert_called_with(False)
+    frame.status.assert_called_once_with('Carregando seus vídeos favoritos do TikTok...')
+    frame.clients['TikTok'].read_own_profile.call_args.args[0]('https://www.tiktok.com/@ana')
+    frame._start_library_worker.assert_called_once_with('TikTok', 'favorites', 'https://www.tiktok.com/@ana')
+
+
+def test_a_page_that_does_not_tell_the_account_loads_the_feed():
+    frame = mock_frame()
+    use_library_screen(frame, ready=True)
+    MainFrame.open_library(frame, 'liked')
+    frame.clients['TikTok'].read_own_profile.call_args.args[0](None)
+    frame._start_library_worker.assert_not_called()
+    assert frame.open_network.call_args.kwargs['url'] == PLATFORM_URLS['TikTok']
+
+
+def test_an_account_read_after_leaving_the_list_is_ignored():
+    frame = mock_frame()
+    use_library_screen(frame, ready=True)
+    MainFrame.open_library(frame, 'liked')
+    frame.activities.GetSelection.return_value = 0
+    frame.clients['TikTok'].read_own_profile.call_args.args[0]('https://www.tiktok.com/@ana')
+    frame._start_library_worker.assert_not_called()
 
 
 def test_open_library_ignores_unknown_kind():
@@ -128,9 +160,9 @@ def test_library_results_accept_more_than_fifty_items():
     assert len(normalize_search_results(make_results(120), LIBRARY_LIMIT)) == 120
 
 
-def test_list_waits_for_the_first_fifty_before_opening():
+def test_list_waits_for_the_first_batch_before_opening():
     frame, worker = library_frame()
-    update(frame, worker, 30)
+    update(frame, worker, 9)
     frame.results_list.SetFocus.assert_not_called()
     assert 'results' not in frame.platform_data['TikTok']
     frame.SetStatusText.assert_called()
@@ -144,7 +176,7 @@ def test_list_opens_with_fifty_and_keeps_loading_in_the_background():
     frame.results_list.SetFocus.assert_called_once()
     frame._set_search_loading.assert_called_with(False)
     message = frame.status.call_args.args[0]
-    assert '50 vídeos curtidos prontos' in message and 'segundo plano' in message
+    assert '50 primeiros vídeos curtidos' in message and 'carrega sozinho' in message
     assert 'Alt+L descurte' in message
     assert frame._library_worker is worker
 
@@ -289,12 +321,26 @@ def test_background_library_reports_page_errors():
     worker.kind, worker.done = 'liked', False
     worker.on_error = Mock()
     worker.timer = worker.load_timer = None
-    worker.client = Mock()
+    worker.restarts, worker.step_generation = 0, 1
+    worker.client = Mock(generation=1)
     worker.host = Mock()
     with patch('ui.background_library.wx.CallAfter'):
         worker._stepped({'ok': False, 'error': 'Não encontrei a aba Curtidos'})
     worker.on_error.assert_called_once()
     assert 'Curtidos' in worker.on_error.call_args.args[1]
+
+
+def test_background_library_starts_again_when_the_site_replaces_the_page():
+    from ui.background_library import MAX_RESTARTS, BackgroundLibrary
+    worker = BackgroundLibrary.__new__(BackgroundLibrary)
+    worker.done, worker.started, worker.restarts, worker.step_generation = False, True, 0, 1
+    worker.client, worker.loaded, worker.failed = Mock(generation=2), Mock(), Mock()
+    for _ in range(MAX_RESTARTS):
+        worker._stepped({'ok': False, 'error': 'A página mudou.'})
+    assert worker.loaded.call_count == MAX_RESTARTS and worker.started is False
+    worker.failed.assert_not_called()
+    worker._stepped({'ok': False, 'error': 'A página mudou.'})
+    worker.failed.assert_called_once_with('A página mudou.')
 
 
 @pytest.mark.parametrize(('platform', 'filename', 'url', 'different_url'), [
@@ -436,16 +482,17 @@ def test_youtube_has_no_saved_list():
     assert 'só existe a lista de curtidos' in frame.status.call_args.args[0]
 
 
-def test_youtube_library_loads_the_playlist_silently_then_starts_the_worker():
+@pytest.mark.parametrize('ready', [True, False])
+def test_youtube_library_starts_the_worker_at_once(ready):
     frame = mock_frame()
     frame._active_name = 'YouTube'
     frame.clients = {'YouTube': Mock(pending=None)}
     frame.platform_data = {'YouTube': {}}
+    use_library_screen(frame, ready=ready)
     MainFrame._open_youtube_library(frame, 'liked')
     frame.network.SetStringSelection.assert_called_once_with('YouTube')
-    kwargs = frame.open_network.call_args.kwargs
-    assert kwargs['url'] == 'https://www.youtube.com/playlist?list=LL'
-    kwargs['after_load']()
+    assert frame.open_network.call_args.kwargs.get('url') == (
+        None if ready else 'https://www.youtube.com/playlist?list=LL')
     frame._start_library_worker.assert_called_once_with('YouTube', 'liked', 'https://www.youtube.com/playlist?list=LL')
     frame._reset_library_state.assert_called_once_with('YouTube')
 
@@ -459,7 +506,7 @@ def test_youtube_list_opens_with_fifty_shorts_and_announces_the_rest_in_backgrou
     assert len(frame.platform_data['YouTube']['results']) == 50
     assert frame.platform_data['YouTube']['library'] == 'liked'
     frame.clients['YouTube'].set_active.assert_called_with(False)
-    assert '50 vídeos curtidos prontos' in frame.status.call_args.args[0]
+    assert '50 primeiros vídeos curtidos' in frame.status.call_args.args[0]
 
 
 def test_youtube_results_keep_only_shorts_links():
@@ -478,7 +525,7 @@ def test_background_library_uses_the_requested_platform():
     assert client_class.call_args.args[1] == 'YouTube'
 
 
-def test_list_opens_with_fewer_than_fifty_after_the_wait_when_the_library_is_sparse():
+def test_list_opens_with_a_short_batch_after_the_wait_when_the_library_is_sparse():
     import time as clock
     frame, worker = library_frame()
     frame._active_name = 'YouTube'
@@ -486,9 +533,9 @@ def test_list_opens_with_fewer_than_fifty_after_the_wait_when_the_library_is_spa
     frame.clients = {'YouTube': Mock()}
     worker = Mock(created=clock.monotonic() - 60)
     frame._library_worker = worker
-    update(frame, worker, 11, name='YouTube', results=shorts(11))
-    assert len(frame.platform_data['YouTube']['results']) == 11
-    assert '11 vídeos curtidos prontos' in frame.status.call_args.args[0]
+    update(frame, worker, 4, name='YouTube', results=shorts(4))
+    assert len(frame.platform_data['YouTube']['results']) == 4
+    assert '4 primeiros vídeos curtidos' in frame.status.call_args.args[0]
 
 
 def test_list_keeps_waiting_before_the_wait_is_over_even_with_some_results():
@@ -496,7 +543,7 @@ def test_list_keeps_waiting_before_the_wait_is_over_even_with_some_results():
     frame, _ = library_frame()
     worker = Mock(created=clock.monotonic())
     frame._library_worker = worker
-    update(frame, worker, 11)
+    update(frame, worker, 4)
     frame.results_list.SetFocus.assert_not_called()
 
 

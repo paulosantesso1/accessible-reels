@@ -449,6 +449,22 @@ class WebViewClient:
         webview_native.evaluate(self.view, 'window.__accessiblePosition?.() ?? null', completed)
         return True
 
+    def read_own_profile(self, callback):
+        """Read the logged-in account's profile address from the page already open.
+
+        Outside the command queue, so a list can be asked for while another
+        command runs. The callback gets the address, or None when the page does
+        not tell it. False when there is no page to ask.
+        """
+        if not self.alive or not self.ready or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
+            return False
+        def completed(value, error):
+            if self.alive:
+                callback(value if isinstance(value, str) and not error
+                         and belongs_to_platform(value, self.platform) else None)
+        webview_native.evaluate(self.view, 'window.__accessibleOwnProfile?.() ?? null', completed)
+        return True
+
     def execute(self, action, argument, callback):
         if self.alive and not self.active and belongs_to_platform(self.view.GetCurrentURL(), self.platform):
             # The list of results is on screen; no video is open yet.
