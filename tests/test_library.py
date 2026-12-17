@@ -145,7 +145,7 @@ def test_a_profile_found_before_starts_the_reading_at_once_and_is_confirmed():
     frame._read_known_profile.side_effect = lambda kind: MainFrame._read_known_profile(frame, kind)
     frame.platform_data['TikTok']['own_profile_url'] = ANA
     MainFrame.open_library(frame, 'liked')
-    frame._start_library_worker.assert_called_once_with('TikTok', 'liked', ANA)
+    frame._start_library_worker.assert_called_once_with('TikTok', 'liked', ANA, silence=False)
     MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': ANA})
     frame._start_library_worker.assert_called_once()  # not read twice
     assert 'library_guess' not in frame.platform_data['TikTok']
@@ -160,7 +160,8 @@ def test_another_account_makes_the_reading_start_over_on_its_profile():
     MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': BIA})
     assert frame._start_library_worker.call_args.args == ('TikTok', 'liked', BIA)
     data = frame.platform_data['TikTok']
-    assert data['own_profile_url'] == BIA and data['results'] == () and 'library' not in data
+    assert data['own_profile_url'] == BIA
+    frame._reset_library_state.assert_called_once_with('TikTok')
 
 
 def test_a_logged_out_page_stops_the_reading_of_the_remembered_profile():
@@ -768,3 +769,33 @@ def test_command_on_the_list_screen_explains_what_to_do():
     callback = Mock()
     client.execute('read_author', None, callback)
     assert 'Nenhum vídeo aberto' in callback.call_args.args[0]['error']
+
+
+def test_a_remembered_profile_shows_its_list_only_once_the_page_confirms_it():
+    frame, worker = library_frame()
+    frame.platform_data['TikTok']['library_guess'] = ANA
+    update(frame, worker, 12)
+    assert 'library' not in frame.platform_data['TikTok']
+    frame.status.assert_not_called()
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': ANA})
+    frame._library_update.assert_called_once()
+    assert frame._library_update.call_args.args[:3] == (worker, 'TikTok', 'liked')
+    assert len(frame._library_update.call_args.args[3]) == 12
+
+
+def test_another_account_clears_the_list_on_screen():
+    frame = mock_frame()
+    frame.platform_data['TikTok']['library_guess'] = ANA
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': BIA})
+    frame._reset_library_state.assert_called_once_with('TikTok')
+    frame._start_library_worker.assert_called_once_with('TikTok', 'liked', BIA)
+
+
+def test_a_guess_keeps_the_page_active_until_it_answers():
+    frame = mock_frame()
+    frame.platform_data['TikTok']['own_profile_url'] = ANA
+    MainFrame._read_known_profile(frame, 'liked')
+    frame._start_library_worker.assert_called_once_with('TikTok', 'liked', ANA, silence=False)
+    with patch('ui.background_library.BackgroundLibrary'), patch('ui.app_frame.wx.CallAfter'):
+        MainFrame._start_library_worker(frame, 'TikTok', 'liked', ANA, silence=False)
+    frame.clients['TikTok'].set_active.assert_not_called()

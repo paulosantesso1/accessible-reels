@@ -604,7 +604,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         known = self.platform_data['TikTok'].get('own_profile_url')
         if known:
             self.platform_data['TikTok']['library_guess'] = known
-            self._start_library_worker('TikTok', kind, known)
+            # The visible page stays active: it still has to answer whose account it is.
+            self._start_library_worker('TikTok', kind, known, silence=False)
 
     def _open_youtube_library(self, kind):
         """Liked Shorts, listed by a hidden page while the visible one stays where it is."""
@@ -622,17 +623,18 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         data['results'] = ()
         data['result_index'] = 0
         data['is_list_mode'] = False
-        for key in ('search_url', 'opening_profile', 'library'):
+        for key in ('search_url', 'opening_profile', 'library', 'library_unconfirmed'):
             data.pop(key, None)
         self._restore_fields()
         self._show_list_screen(data.get('player_tab'))
         self._set_search_loading(True)
 
-    def _start_library_worker(self, name, kind, profile_url):
+    def _start_library_worker(self, name, kind, profile_url, silence=True):
         """List the account's tab on a hidden page, so videos can be opened meanwhile."""
         from ui.background_library import BackgroundLibrary
-        # The page that was only used to find the list must be silent.
-        self.clients[name].set_active(False)
+        if silence:
+            # The page that was only used to find the list must be silent.
+            self.clients[name].set_active(False)
         self._cancel_library()
         logger.info('Library timing: platform=%s kind=%s profile_ready at=%.1fs', name, kind,
                     self._library_since_request())
@@ -674,6 +676,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         label = LIBRARY_NAMES[kind]
         first = data.get('library') != kind
         if first and self._give_up_unopened_list(name):
+            return
+        if first and data.get('library_guess'):
+            # Read from a profile remembered earlier: shown only once the page confirms the account.
+            data['library_unconfirmed'] = (worker, raw, finished)
+            self.SetStatusText(f'Carregando seus vídeos {label}: {len(raw)}...')
             return
         waited = time.monotonic() - getattr(worker, 'created', time.monotonic())
         if (first and len(results) < LIBRARY_FIRST_BATCH and not finished
@@ -2262,6 +2269,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                            name, action, result.get('error'), result.get('details'))
             if action == 'own_profile' and self.platform_data.get(name, {}).pop('library_guess', None):
                 # No account to confirm the remembered profile: its list must not open.
+                self.platform_data[name].pop('library_unconfirmed', None)
                 self._cancel_library()
             self._platform_error(name, result.get('error') or 'A rede não confirmou o comando.')
             return
@@ -2280,11 +2288,17 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if argument in LIBRARY_NAMES and result.get('profile_url'):
                 data['own_profile_url'] = result['profile_url']
                 if guess == result['profile_url']:
-                    return  # the remembered profile was right and is already being read
+                    # The remembered profile was right and is already being read.
+                    self.clients['TikTok'].set_active(False)
+                    unconfirmed = data.pop('library_unconfirmed', None)
+                    if unconfirmed:
+                        worker, raw, finished = unconfirmed
+                        self._library_update(worker, 'TikTok', argument, raw, finished)
+                    return
                 if guess:
                     logger.info('Library: the remembered profile changed; reading again')
-                    data['results'] = ()
-                    data.pop('library', None)
+                    # Nothing of the other account may stay on screen to be opened.
+                    self._reset_library_state('TikTok')
                 self._start_library_worker('TikTok', argument, result['profile_url'])
             else:
                 self._set_search_loading(False)
