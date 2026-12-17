@@ -709,3 +709,18 @@ def test_pausing_from_the_menu_keeps_the_platform_active():
 ])
 def test_a_live_is_recognized_by_the_page_address(url, live):
     assert is_tiktok_live_url(url) is live
+
+
+@pytest.mark.parametrize('active, reloaded', [(True, True), (False, False)])
+def test_a_refused_video_is_retried_only_while_its_page_is_still_wanted(active, reloaded):
+    client = make_client('TikTok')
+    client.on_notice = Mock()
+    client.navigate('https://www.tiktok.com/@ana/video/123')
+    client.view.LoadURL.reset_mock()
+    event = Mock()
+    event.GetTarget.return_value = ''
+    with patch('ui.webview_client.wx.CallLater') as later:
+        client._error(event)
+    client.active = active  # Esc back to the list makes the page inactive
+    later.call_args.args[1]()
+    assert client.view.LoadURL.called is reloaded

@@ -355,7 +355,8 @@ class WebViewClient:
             retry_generation = self.generation
             logger.warning('WebView load error: platform=%s; retrying result navigation once', self.platform)
             def retry():
-                if (self.alive and self.generation == retry_generation
+                # Back on the list (an inactive page), the video given up on stays given up.
+                if (self.alive and self.active and self.generation == retry_generation
                         and self._retry_url == url and not self.ready):
                     self.generation += 1
                     self.ready = False
