@@ -95,6 +95,47 @@ def test_own_profile_without_login_reports_the_error_and_stops_loading():
     frame._start_library_worker.assert_not_called()
 
 
+ANA, BIA = 'https://www.tiktok.com/@ana', 'https://www.tiktok.com/@bia'
+
+
+def test_the_first_opening_waits_for_the_page_to_find_the_profile():
+    frame = mock_frame()
+    MainFrame.open_library(frame, 'liked')
+    frame._start_library_worker.assert_not_called()
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': ANA})
+    assert frame.platform_data['TikTok']['own_profile_url'] == ANA
+
+
+def test_a_profile_found_before_starts_the_reading_at_once_and_is_confirmed():
+    frame = mock_frame()
+    frame.platform_data['TikTok']['own_profile_url'] = ANA
+    MainFrame.open_library(frame, 'liked')
+    frame._start_library_worker.assert_called_once_with('TikTok', 'liked', ANA)
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': ANA})
+    frame._start_library_worker.assert_called_once()  # not read twice
+    assert 'library_guess' not in frame.platform_data['TikTok']
+
+
+def test_another_account_makes_the_reading_start_over_on_its_profile():
+    frame = mock_frame()
+    frame.platform_data['TikTok'].update(own_profile_url=ANA, library='liked', results=('old',))
+    MainFrame.open_library(frame, 'liked')
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': BIA})
+    assert frame._start_library_worker.call_args.args == ('TikTok', 'liked', BIA)
+    data = frame.platform_data['TikTok']
+    assert data['own_profile_url'] == BIA and data['results'] == () and 'library' not in data
+
+
+def test_a_logged_out_page_stops_the_reading_of_the_remembered_profile():
+    frame = mock_frame()
+    frame.platform_data['TikTok']['own_profile_url'] = ANA
+    MainFrame.open_library(frame, 'liked')
+    frame._cancel_library.reset_mock()
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': False, 'error': 'Entre na sua conta.'})
+    frame._cancel_library.assert_called_once_with()
+    frame._platform_error.assert_called_once()
+
+
 def make_results(count):
     return [{'url': f'https://www.tiktok.com/@a/video/{1000 + i}', 'author': '@a', 'description': f'v{i}'}
             for i in range(count)]
@@ -131,7 +172,7 @@ def test_library_results_accept_more_than_fifty_items():
 def test_list_waits_for_the_first_fifty_before_opening():
     frame, worker = library_frame()
     update(frame, worker, 30)
-    frame.results_list.SetFocus.assert_not_called()
+    frame._focus_opened_list.assert_not_called()
     assert 'results' not in frame.platform_data['TikTok']
     frame.SetStatusText.assert_called()
 
@@ -141,7 +182,7 @@ def test_list_opens_with_fifty_and_keeps_loading_in_the_background():
     update(frame, worker, 50)
     data = frame.platform_data['TikTok']
     assert len(data['results']) == 50 and data['library'] == 'liked'
-    frame.results_list.SetFocus.assert_called_once()
+    frame._focus_opened_list.assert_called_once_with()
     frame._set_search_loading.assert_called_with(False)
     message = frame.status.call_args.args[0]
     assert '50 vídeos curtidos prontos' in message and 'segundo plano' in message
@@ -157,7 +198,7 @@ def test_later_batches_are_appended_silently_and_completion_is_announced():
     assert len(frame.platform_data['TikTok']['results']) == 120
     assert frame._show_library_results.call_args.args[1] is False
     frame.status.assert_not_called()
-    frame.results_list.SetFocus.assert_called_once()
+    frame._focus_opened_list.assert_called_once_with()
     update(frame, worker, 130, finished=True)
     message = frame.status.call_args.args[0]
     assert 'Lista completa: 130 vídeos curtidos' in message
@@ -254,12 +295,86 @@ def test_show_library_results_replaces_the_list_when_it_is_new():
 def test_starting_a_worker_silences_the_home_feed_and_replaces_the_previous_worker():
     frame = mock_frame()
     frame._library_worker = None
-    with patch('ui.background_library.BackgroundLibrary') as worker_class:
+    with patch('ui.background_library.BackgroundLibrary') as worker_class, \
+            patch('ui.app_frame.wx.CallAfter') as later:
         MainFrame._start_library_worker(frame, 'TikTok', 'liked', 'https://www.tiktok.com/@ana')
+    later.assert_called_once_with(frame._keep_list_focus)
     frame.clients['TikTok'].set_active.assert_called_with(False)
     worker_class.return_value.start.assert_called_once()
     assert frame._library_worker is worker_class.return_value
     assert worker_class.call_args.args[1:3] == ('liked', 'https://www.tiktok.com/@ana')
+
+
+def test_the_opened_list_takes_the_focus_and_checks_it_again():
+    frame = mock_frame()
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=None), \
+            patch('ui.app_frame.wx.CallAfter') as later:
+        MainFrame._focus_opened_list(frame)
+    frame.results_list.SetFocus.assert_called_once_with()
+    later.assert_called_once_with(frame._keep_list_focus)
+
+
+@pytest.mark.parametrize('where, taken_back', [('feed', True), ('nowhere', True), ('list', False),
+                                               ('field', False)])
+def test_a_focus_lost_while_the_list_loads_comes_back_to_it(where, taken_back):
+    frame = mock_frame()
+    frame._closing_app = False
+    frame.activities.GetSelection.return_value = 2
+    focused = {'feed': frame.feed_button, 'nowhere': None, 'list': frame.results_list,
+               'field': frame.query_field}[where]
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=focused):
+        MainFrame._keep_list_focus(frame)
+    assert frame.results_list.SetFocus.called is taken_back
+
+
+def test_a_focus_check_after_leaving_the_list_does_nothing():
+    frame = mock_frame()
+    frame._closing_app = False
+    frame.activities.GetSelection.return_value = 0
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=None):
+        MainFrame._keep_list_focus(frame)
+    frame.results_list.SetFocus.assert_not_called()
+
+
+def test_the_hidden_reading_page_can_never_take_the_focus():
+    from ui.background_library import BackgroundLibrary
+    with patch('ui.background_library.wx.Panel') as panel, patch('ui.background_library.html2') as html2, \
+            patch('ui.background_library.WebViewClient'):
+        BackgroundLibrary(Mock(), 'liked', 'https://www.tiktok.com/@ana', Mock(), Mock())
+    panel.return_value.Disable.assert_called_once_with()
+    html2.WebView.New.return_value.SetCanFocus.assert_called_with(False)
+
+
+def stepping_worker(fast_until):
+    from ui.background_library import BackgroundLibrary
+    worker = BackgroundLibrary.__new__(BackgroundLibrary)
+    worker.kind, worker.done, worker.platform, worker.created = 'liked', False, 'TikTok', 0.0
+    worker.steps, worker.step_began, worker.fast_until, worker.slowed = 0, None, fast_until, False
+    worker.on_update = Mock()
+    return worker
+
+
+@pytest.mark.parametrize('read, pause', [(14, 100), (49, 100), (50, 3000), (300, 3000)])
+def test_the_list_is_read_fast_until_it_opens_and_slowly_after(read, pause):
+    worker = stepping_worker(50)
+    with patch('ui.background_library.wx.CallLater') as later:
+        worker._stepped({'ok': True, 'results': make_results(read), 'done': False})
+    assert later.call_args.args == (pause, worker._step)
+
+
+def test_a_search_page_keeps_its_fast_pace():
+    worker = stepping_worker(None)
+    with patch('ui.background_library.wx.CallLater') as later:
+        worker._stepped({'ok': True, 'results': make_results(300), 'done': False})
+    assert later.call_args.args[0] == 100
+
+
+def test_the_app_asks_for_speed_only_until_the_first_batch():
+    frame = mock_frame()
+    frame._library_worker = None
+    with patch('ui.background_library.BackgroundLibrary') as worker_class, patch('ui.app_frame.wx.CallAfter'):
+        MainFrame._start_library_worker(frame, 'TikTok', 'liked', ANA)
+    assert worker_class.call_args.kwargs['fast_until'] == 50
 
 
 def test_library_names_cover_both_tabs():
@@ -271,6 +386,8 @@ def test_background_library_steps_until_the_page_reports_done():
     from ui.background_library import BackgroundLibrary
     worker = BackgroundLibrary.__new__(BackgroundLibrary)
     worker.kind, worker.done = 'liked', False
+    worker.platform, worker.created, worker.steps, worker.step_began = 'TikTok', 0.0, 0, None
+    worker.fast_until = None
     worker.updates, worker.closed = [], False
     worker.on_update = lambda w, results, finished: worker.updates.append((len(results), finished))
     worker.on_error = Mock()
@@ -287,6 +404,8 @@ def test_background_library_reports_page_errors():
     from ui.background_library import BackgroundLibrary
     worker = BackgroundLibrary.__new__(BackgroundLibrary)
     worker.kind, worker.done = 'liked', False
+    worker.platform, worker.created, worker.steps, worker.step_began = 'TikTok', 0.0, 0, None
+    worker.fast_until = None
     worker.on_error = Mock()
     worker.timer = worker.load_timer = None
     worker.client = Mock()
@@ -295,6 +414,31 @@ def test_background_library_reports_page_errors():
         worker._stepped({'ok': False, 'error': 'Não encontrei a aba Curtidos'})
     worker.on_error.assert_called_once()
     assert 'Curtidos' in worker.on_error.call_args.args[1]
+
+
+def test_each_library_step_logs_its_timing_without_addresses_or_text(caplog):
+    import logging
+    from ui.background_library import BackgroundLibrary
+    worker = BackgroundLibrary.__new__(BackgroundLibrary)
+    worker.kind, worker.done, worker.platform = 'liked', False, 'TikTok'
+    worker.created, worker.steps, worker.step_began, worker.fast_until = 0.0, 0, None, None
+    worker.on_update = Mock()
+    with patch('ui.background_library.wx.CallLater'), caplog.at_level(logging.INFO, logger='accessible_reels'):
+        worker._stepped({'ok': True, 'done': False, 'results': [{'url': 'https://www.tiktok.com/@ana/video/1'}],
+                         'timing': {'open_ms': 4200, 'scroll_ms': 1700, 'cards': 30, 'visibility': 'hidden',
+                                    'extra': 'https://example.test/?token=secret'}})
+    line = next(record.getMessage() for record in caplog.records if 'Library timing' in record.getMessage())
+    assert 'step=1' in line and 'results=1' in line
+    assert 'open_ms=4200 scroll_ms=1700 cards=30 visibility=hidden' in line
+    assert 'tiktok.com' not in line and 'secret' not in line
+
+
+def test_step_timing_keeps_only_known_numbers():
+    from ui.background_library import step_timing
+    assert step_timing({}) == ''
+    assert step_timing({'timing': 'lento'}) == ''
+    assert step_timing({'timing': {'open_ms': 'muito', 'cards': True, 'visibility': '<script>',
+                                   'scroll_ms': 700.9}}) == 'scroll_ms=700'
 
 
 @pytest.mark.parametrize(('platform', 'filename', 'url', 'different_url'), [

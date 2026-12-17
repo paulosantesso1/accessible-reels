@@ -1719,6 +1719,11 @@
     }
   };
   const LIBRARY_LIMIT = 500;
+  // TikTok adds the next cards a little over a second after a scroll. Waiting for them,
+  // instead of a fixed pause, spares the step that would find the page unchanged.
+  const LIBRARY_GROWTH_WAIT_MS = 2000;
+  // Steps in a row without a new card before the list counts as complete.
+  const LIBRARY_IDLE_STEPS = 3;
 
   function findProfileTab(pattern) {
     return [...document.querySelectorAll('[role="tab"]')].find(
@@ -1736,6 +1741,9 @@
     if (!state || state.kind !== kind) {
       state = window.__accessibleLibrary = {kind, items: new Map(), idle: 0, opened: false};
     }
+    // Timings only (no addresses or text), so the app can log where a slow listing spends its time.
+    const timing = {open_ms: 0, scroll_ms: 0, visibility: document.visibilityState};
+    const stepStart = Date.now();
     if (!state.opened) {
       let deadline = Date.now() + 10000;
       let tab = spec.tab();
@@ -1750,35 +1758,53 @@
       deadline = Date.now() + 10000;
       while (!document.querySelector(spec.item) && Date.now() < deadline) await sleep(250);
       state.opened = true;
+      timing.open_ms = Date.now() - stepStart;
     }
-    const before = state.items.size;
-    const items = [...document.querySelectorAll(spec.item)];
-    for (const item of items) {
+    const cardLink = item => {
       const anchor = item.querySelector('a[href*="/video/"]');
-      if (!anchor) continue;
+      if (!anchor) return null;
       let url;
-      try { url = new URL(anchor.href, location.href); } catch (_error) { continue; }
+      try { url = new URL(anchor.href, location.href); } catch (_error) { return null; }
       const match = url.pathname.match(/\/(\@[^/?#]+)\/video\/(\d+)/);
-      if (!match) continue;
-      const link = `https://www.tiktok.com/${match[1]}/video/${match[2]}`;
-      if (state.items.has(link)) continue;
-      const image = item.querySelector("img");
-      state.items.set(link, {
-        url: link,
-        author: decodeURIComponent(match[1]),
-        description: normalizedText((image && (image.alt || image.getAttribute("aria-label"))) ||
-                                    anchor.getAttribute("aria-label") || anchor.title || "")
-      });
-    }
-    if (state.items.size > before) state.idle = 0; else state.idle += 1;
-    const done = state.items.size >= LIBRARY_LIMIT || state.idle >= 5;
-    if (!done) {
+      return match ? {anchor, match, link: `https://www.tiktok.com/${match[1]}/video/${match[2]}`} : null;
+    };
+    const harvest = () => {
+      const items = [...document.querySelectorAll(spec.item)];
+      for (const item of items) {
+        const card = cardLink(item);
+        if (!card || state.items.has(card.link)) continue;
+        const image = item.querySelector("img");
+        state.items.set(card.link, {
+          url: card.link,
+          author: decodeURIComponent(card.match[1]),
+          description: normalizedText((image && (image.alt || image.getAttribute("aria-label"))) ||
+                                      card.anchor.getAttribute("aria-label") || card.anchor.title || "")
+        });
+      }
+      return items;
+    };
+    // Compared by link, not by count: the grid may drop cards that scrolled away.
+    const hasUnseenCard = () => [...document.querySelectorAll(spec.item)].some(item => {
+      const card = cardLink(item);
+      return card && !state.items.has(card.link);
+    });
+    const before = state.items.size;
+    let items = harvest();
+    if (state.items.size < LIBRARY_LIMIT) {
       // TikTok loads more cards only when the last row reaches the viewport.
+      const scrollStart = Date.now();
       if (items.length) items[items.length - 1].scrollIntoView({block: "end"});
       window.scrollBy(0, window.innerHeight);
-      await sleep(700);
+      const deadline = Date.now() + LIBRARY_GROWTH_WAIT_MS;
+      do { await sleep(100); } while (!hasUnseenCard() && Date.now() < deadline);
+      timing.scroll_ms = Date.now() - scrollStart;
+      // Read what arrived now, so it reaches the list in this step instead of the next.
+      items = harvest();
     }
-    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done};
+    if (state.items.size > before) state.idle = 0; else state.idle += 1;
+    const done = state.items.size >= LIBRARY_LIMIT || state.idle >= LIBRARY_IDLE_STEPS;
+    timing.cards = items.length;
+    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done, timing};
   }
 
   async function leavePhotoPosts(action) {

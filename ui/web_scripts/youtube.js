@@ -494,8 +494,12 @@
             };
         }
         const rows = () => [...document.querySelectorAll("yt-lockup-view-model, ytd-playlist-video-renderer")];
+        // Timings only (no addresses or text), so the app can log where a slow listing spends its time.
+        const timing = {open_ms: 0, classify_ms: 0, scroll_ms: 0, visibility: document.visibilityState};
+        const stepStart = Date.now();
         // The playlist may need a moment to render; no cards at all means no access to it.
         while (!rows().length && Date.now() - state.started < 20000) await sleep(250);
+        timing.open_ms = Date.now() - stepStart;
         if (!rows().length) throw new Error("Não encontrei os vídeos que você curtiu. Verifique se está logado no YouTube (F6).");
         const before = state.seen.size;
         for (const row of rows()) {
@@ -509,6 +513,7 @@
             const index = state.order++;
             if (seconds !== null && seconds <= SHORT_MAX_SECONDS) state.queue.push({index, id, title, tries: 0});
         }
+        const classifyStart = Date.now();
         const batch = state.queue.splice(0, CLASSIFY_PER_STEP);
         for (let at = 0; at < batch.length; at += CLASSIFY_PARALLEL) {
             const group = batch.slice(at, at + CLASSIFY_PARALLEL);
@@ -523,6 +528,9 @@
                 }
             });
         }
+        timing.classify_ms = Date.now() - classifyStart;
+        timing.classified = batch.length;
+        timing.queued = state.queue.length;
         if (state.seen.size > before || state.queue.length) state.idle = 0; else state.idle += 1;
         const done = state.shorts.size >= LIBRARY_LIMIT || state.seen.size >= LIBRARY_SCAN_LIMIT ||
             (state.idle >= 5 && !state.queue.length);
@@ -530,12 +538,15 @@
             // The playlist loads its next page when the last card reaches the viewport.
             const all = rows();
             if (all.length) all[all.length - 1].scrollIntoView({block: "end"});
+            const scrollStart = Date.now();
             window.scrollBy(0, window.innerHeight);
             await sleep(700);
+            timing.scroll_ms = Date.now() - scrollStart;
         }
+        timing.cards = rows().length;
         const results = [...state.shorts.entries()].sort((a, b) => a[0] - b[0])
             .map(entry => entry[1]).slice(0, LIBRARY_LIMIT);
-        return {results, library: kind, done, scanned: state.seen.size};
+        return {results, library: kind, done, scanned: state.seen.size, timing};
     }
 
     function listedShorts(max = 50) {

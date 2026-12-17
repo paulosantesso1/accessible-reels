@@ -308,6 +308,7 @@ def test_load_more_waits_for_the_list_still_loading():
 def test_the_hidden_search_page_stays_open_at_the_limit_and_resumes():
     from ui.background_library import BackgroundSearch
     worker = BackgroundSearch.__new__(BackgroundSearch)
+    worker.kind, worker.platform, worker.created, worker.steps, worker.step_began = 'search', 'TikTok', 0.0, 0, None
     worker.done, worker.busy, worker._resume, worker.timer = False, True, False, Mock()
     worker.limit, worker.updates = 150, []
     worker.on_update = lambda w, results, finished: worker.updates.append((len(results), finished))
