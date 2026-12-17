@@ -132,7 +132,8 @@ def main():
         def other_platform():
             assert on_screen(tabs, results, frame.description_link) == [True, False, True]
             assert tabs.GetSelection() == 0
-            wx.CallLater(1000, lambda: (frame._set_search_loading(False), frame.Close()))
+            # The list abandoned here never finished loading: closing must stop its indicator.
+            wx.CallLater(1000, frame.Close)
 
         steps = [start, feed, liked_loading, favorites, feed_again, passing_through, stopped_at_favorites,
                  other_platform]

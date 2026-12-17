@@ -2604,6 +2604,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         context = self.platform_data.get('TikTok', {}).pop('follow_verification', None)
         if context and context.get('worker'):
             context['worker'].close()
+        # Closing while a list loads: the indicator must not outlive the window.
+        self._search_progress_timer.Stop()
         self._cancel_library()
         self._release_hotkey()
         if getattr(self, '_link_server', None):
