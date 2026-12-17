@@ -4,6 +4,9 @@ import os
 import re
 import hashlib
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,6 +35,52 @@ def bundled_ytdlp_path(exe_name: str) -> Path:
     return roots[0] / exe_name
 
 
+YTDLP_EXE_NAME = 'yt-dlp.exe' if os.name == 'nt' else 'yt-dlp'
+
+
+def ytdlp_path() -> Path:
+    """The engine the app runs: the bundled copy when installed, the repository copy otherwise."""
+    if getattr(sys, 'frozen', False):
+        return bundled_ytdlp_path(YTDLP_EXE_NAME)
+    return Path(__file__).resolve().parent / YTDLP_EXE_NAME
+
+
+# yt-dlp releases often, so the installed app refreshes it by itself, at most once a day.
+YTDLP_UPDATE_INTERVAL = 24 * 60 * 60
+# A stuck update must never hold a download for long.
+YTDLP_UPDATE_TIMEOUT = 60
+DOWNLOAD_WAIT_FOR_UPDATE = 5
+# After a failed download, look for a new engine at most this often (a list may fail many times).
+FAILURE_UPDATE_INTERVAL = 15 * 60
+
+# Held while yt-dlp replaces its own executable; a download waits for it only briefly.
+_engine_update_lock = threading.Lock()
+_downloads_guard = threading.Lock()
+_active_downloads = 0
+_last_failure_update = None
+
+
+@contextmanager
+def _engine_in_use():
+    global _active_downloads
+    # Count first, so a background update that starts now sees the download and steps aside.
+    with _downloads_guard:
+        _active_downloads += 1
+    try:
+        if _engine_update_lock.acquire(timeout=DOWNLOAD_WAIT_FOR_UPDATE):
+            _engine_update_lock.release()
+        else:
+            get_logger().warning('Download engine update still running; downloading with the current engine')
+        yield
+    finally:
+        with _downloads_guard:
+            _active_downloads -= 1
+
+
+def _engine_was_updated(output):
+    return 'updated yt-dlp' in (output or '').lower()
+
+
 MEDIA_SUFFIXES = {'.mp4', '.m4v', '.webm', '.mkv', '.m4a', '.opus', '.mp3', '.ogg'}
 # Audio-only streams first (YouTube); TikTok and Instagram only offer video with sound, whose
 # audio track is then copied out by audio_extract.
@@ -52,15 +101,21 @@ def load_download_settings(*, local_app_data=None, path=None):
         return {}
 
 
+_settings_lock = threading.Lock()
+
+
 def save_download_settings(values, *, local_app_data=None, path=None):
     target = Path(path) if path is not None else settings_path(local_app_data)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    settings = load_download_settings(local_app_data=local_app_data, path=target)
-    settings.update(values)
-    temporary = target.with_suffix('.tmp')
-    temporary.write_text(json.dumps(settings, ensure_ascii=False), encoding='utf-8')
-    temporary.replace(target)
-    return settings
+    # The engine update saves from a background thread; without the lock, a save made in the
+    # interface at the same moment could be lost or collide on the temporary file.
+    with _settings_lock:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        settings = load_download_settings(local_app_data=local_app_data, path=target)
+        settings.update(values)
+        temporary = target.with_suffix('.tmp')
+        temporary.write_text(json.dumps(settings, ensure_ascii=False), encoding='utf-8')
+        temporary.replace(target)
+        return settings
 
 
 def load_download_folder(*, local_app_data=None):
@@ -75,19 +130,106 @@ def save_download_folder(folder, *, local_app_data=None):
     return folder
 
 
-def update_ytdlp(exe_path):
+def _run_engine_update(exe_path):
     import subprocess
 
     creationflags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-    process = subprocess.run(
-        [str(exe_path), '-U'], capture_output=True, text=True,
-        creationflags=creationflags,
-    )
-    output = '\n'.join(part.strip() for part in (process.stdout, process.stderr) if part.strip())
+    try:
+        process = subprocess.run(
+            [str(exe_path), '-U'], capture_output=True, text=True,
+            creationflags=creationflags, timeout=YTDLP_UPDATE_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise VideoDownloadError('O atualizador do motor de download demorou demais para responder.') from error
+    except OSError as error:
+        raise VideoDownloadError('Não foi possível executar o atualizador do motor de download.') from error
+    output = '\n'.join(part.strip() for part in (process.stdout or '', process.stderr or '') if part.strip())
     if process.returncode != 0:
         detail = sanitize(output or 'Falha desconhecida.')[:500]
         raise VideoDownloadError(detail)
     return output
+
+
+def update_ytdlp(exe_path):
+    """Update the engine now (asked by the user); waits for any other update to finish."""
+    if not _engine_update_lock.acquire(timeout=YTDLP_UPDATE_TIMEOUT):
+        raise VideoDownloadError('Outra atualização do motor de download ainda está em andamento.')
+    try:
+        return _run_engine_update(exe_path)
+    finally:
+        _engine_update_lock.release()
+
+
+def auto_update_ytdlp(*, local_app_data=None, clock=time.time):
+    """Refresh the engine in the background, without asking and without speaking.
+
+    Only in the installed app (from source it would rewrite the tracked yt-dlp.exe), only
+    with the setting on, and at most once a day. Returns the started thread, or None.
+    """
+    if not getattr(sys, 'frozen', False):
+        return None
+    settings = load_download_settings(local_app_data=local_app_data)
+    if not settings.get('check_ytdlp_updates', True):
+        return None
+    last = settings.get('ytdlp_last_update_check')
+    # A clock moved backwards counts as due, so the check is never postponed forever.
+    if isinstance(last, (int, float)) and 0 <= clock() - last < YTDLP_UPDATE_INTERVAL:
+        return None
+    thread = threading.Thread(target=_background_engine_update, args=(local_app_data, clock), daemon=True)
+    thread.start()
+    return thread
+
+
+def _background_engine_update(local_app_data, clock):
+    exe_path = ytdlp_path()
+    if not exe_path.is_file() or not _engine_update_lock.acquire(blocking=False):
+        return
+    try:
+        with _downloads_guard:
+            busy = _active_downloads > 0
+        if busy:
+            get_logger().info('Download engine update postponed: a download is running')
+            return
+        try:
+            output = _run_engine_update(exe_path)
+        except VideoDownloadError as error:
+            # Silent by design: the current engine stays in place and the next opening retries.
+            get_logger().warning('Download engine update failed: %s', sanitize(str(error))[:200])
+            return
+        save_download_settings({'ytdlp_last_update_check': clock()}, local_app_data=local_app_data)
+        get_logger().info('Download engine update checked: updated=%s', _engine_was_updated(output))
+    finally:
+        _engine_update_lock.release()
+
+
+def _refresh_engine_after_failure(notice, *, local_app_data=None, clock=time.time):
+    """After yt-dlp failed, look for a newer engine and tell the user.
+
+    Returns (installed, note): whether a newer engine is in place, and what to add to the error otherwise.
+    """
+    global _last_failure_update
+    if not getattr(sys, 'frozen', False):
+        return False, ''
+    if not load_download_settings(local_app_data=local_app_data).get('check_ytdlp_updates', True):
+        return False, ''
+    exe_path = ytdlp_path()
+    if not exe_path.is_file():
+        return False, ''
+    now = clock()
+    if _last_failure_update is not None and 0 <= now - _last_failure_update < FAILURE_UPDATE_INTERVAL:
+        return False, ''
+    _last_failure_update = now
+    notice('O download falhou. Verificando se há atualização do motor de download...')
+    try:
+        output = update_ytdlp(exe_path)
+    except VideoDownloadError as error:
+        get_logger().warning('Download engine update after failure failed: %s', sanitize(str(error))[:200])
+        return False, ' Não foi possível atualizar o motor de download.'
+    save_download_settings({'ytdlp_last_update_check': now}, local_app_data=local_app_data)
+    if not _engine_was_updated(output):
+        return False, ' O motor de download já está na versão mais recente.'
+    notice('Motor de download atualizado. Tentando baixar novamente...')
+    return True, ''
 
 
 def video_url(value, platform):
@@ -134,9 +276,33 @@ class _DownloadLogger:
     def error(self, message): pass
 
 
-def download_video(url, platform, folder, progress=lambda message: None, *, direct_url=None, audio=False):
+class _EngineFailure(VideoDownloadError):
+    """yt-dlp itself refused the video, which an outdated engine often explains."""
+
+
+def download_video(url, platform, folder, progress=lambda message: None, *, direct_url=None, audio=False,
+                   notice=None):
+    """Download with yt-dlp. `progress` only updates the status bar; `notice` is spoken.
+
+    When the engine refuses the video, the app looks for a newer engine, says so, and
+    tries once more; the user hears the outcome either way.
+    """
+    with _engine_in_use():
+        try:
+            return _download_once(url, platform, folder, progress, direct_url=direct_url, audio=audio)
+        except VideoDownloadError as error:
+            if not getattr(error, 'engine_failed', False):
+                raise
+            updated, note = _refresh_engine_after_failure(notice or progress)
+            if not updated:
+                if not note:
+                    raise
+                raise VideoDownloadError(str(error) + note) from error
+        return _download_once(url, platform, folder, progress, direct_url=direct_url, audio=audio)
+
+
+def _download_once(url, platform, folder, progress, *, direct_url=None, audio=False):
     import subprocess
-    import sys
     sources = []
     try:
         sources.append(video_url(url, platform))
@@ -153,16 +319,14 @@ def download_video(url, platform, folder, progress=lambda message: None, *, dire
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     
-    exe_name = 'yt-dlp.exe' if os.name == 'nt' else 'yt-dlp'
-    frozen = getattr(sys, 'frozen', False)
-    exe_path = bundled_ytdlp_path(exe_name) if frozen else Path(__file__).resolve().parent / exe_name
-    
+    exe_path = ytdlp_path()
+
     if not exe_path.is_file():
-        if frozen:
+        if getattr(sys, 'frozen', False):
             raise VideoDownloadError(
                 'O motor de downloads incluído não foi encontrado. Reinstale o Accessible Reels.'
             )
-        exe_path = exe_name
+        exe_path = YTDLP_EXE_NAME
     else:
         exe_path = str(exe_path)
 
@@ -241,7 +405,7 @@ def download_video(url, platform, folder, progress=lambda message: None, *, dire
             process.wait()
             if process.returncode != 0:
                 detail = sanitize(' '.join(output_lines))[:450]
-                raise VideoDownloadError(
+                raise _EngineFailure(
                     'O yt-dlp não conseguiu baixar o vídeo.' + (f' {detail}' if detail else '')
                 )
             if final_path is None:
@@ -273,102 +437,7 @@ def download_video(url, platform, folder, progress=lambda message: None, *, dire
         except Exception as error:
             get_logger().warning('Video download failed: platform=%s kind=%s', platform, type(error).__name__)
             if index + 1 == len(sources):
-                raise VideoDownloadError(download_error(error, audio)) from error
+                final = VideoDownloadError(download_error(error, audio))
+                final.engine_failed = isinstance(error, _EngineFailure)
+                raise final from error
             progress('Tentando outra forma de baixar o vídeo...')
-
-
-def _version_tuple(version_str: str) -> tuple[int, ...]:
-    """Converte string de versão (com ou sem prefixo 'v') em tupla de inteiros para
-    comparação correta. Exemplo: 'v2024.11.04' e '2024.11.04' → (2024, 11, 4).
-    Partes não numéricas são tratadas como 0."""
-    cleaned = version_str.lstrip('vV')
-    parts = []
-    for part in cleaned.split('.'):
-        try:
-            parts.append(int(part))
-        except (ValueError, AttributeError):
-            parts.append(0)
-    return tuple(parts)
-
-
-def check_for_ytdlp_updates(parent_window=None, *, local_app_data=None):
-    import threading
-    import wx
-    from urllib import request
-    
-    # Lendo configuração
-    try:
-        check = load_download_settings(local_app_data=local_app_data).get('check_ytdlp_updates', True)
-    except (OSError, ValueError, AttributeError):
-        check = True
-        
-    if not check:
-        return
-
-    def update_task():
-        import subprocess
-        import sys
-        
-        exe_name = 'yt-dlp.exe' if os.name == 'nt' else 'yt-dlp'
-        frozen = getattr(sys, 'frozen', False)
-        exe_path = bundled_ytdlp_path(exe_name) if frozen else Path(__file__).resolve().parent / exe_name
-        
-        if not exe_path.is_file():
-            return
-
-        # 1. Obter versão local
-        try:
-            creationflags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-            process = subprocess.run([str(exe_path), "--version"], capture_output=True, text=True, creationflags=creationflags)
-            if process.returncode != 0:
-                return
-            local_version = process.stdout.strip()
-        except Exception:
-            return
-            
-        # 2. Obter versão online do github
-        try:
-            req = request.Request("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", headers={"User-Agent": "Accessible Reels Updater"})
-            with request.urlopen(req, timeout=10) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-                remote_version = payload.get("tag_name", "").strip()
-        except Exception:
-            return
-            
-        if not remote_version or _version_tuple(remote_version) <= _version_tuple(local_version):
-            return
-            
-        # 3. Perguntar e atualizar
-        def prompt_and_update():
-            if not parent_window:
-                return
-            dlg = wx.MessageDialog(
-                parent_window,
-                f"O motor de downloads tem uma nova versão ({remote_version}). Você tem a versão {local_version}.\n\nDeseja atualizar agora para evitar problemas no download de vídeos?",
-                "Atualização Disponível",
-                wx.YES_NO | wx.ICON_INFORMATION
-            )
-            result = dlg.ShowModal()
-            dlg.Destroy()
-            if result == wx.ID_YES:
-                def run_update_subprocess():
-                    try:
-                        update_ytdlp(exe_path)
-                        wx.CallAfter(
-                            wx.MessageBox,
-                            "Motor de download atualizado com sucesso! Pode voltar a baixar seus vídeos.",
-                            "Atualização Concluída", wx.OK | wx.ICON_INFORMATION, parent_window
-                        )
-                    except Exception as e:
-                        message = sanitize(str(e))[:500]
-                        wx.CallAfter(
-                            wx.MessageBox, f"Não foi possível atualizar o motor de download:\n{message}", "Erro",
-                            wx.OK | wx.ICON_ERROR, parent_window
-                        )
-                
-                threading.Thread(target=run_update_subprocess, daemon=True).start()
-
-        wx.CallAfter(prompt_and_update)
-
-    threading.Thread(target=update_task, daemon=True).start()
-

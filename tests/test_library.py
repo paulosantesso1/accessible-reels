@@ -8,7 +8,8 @@ import pytest
 import wx
 
 from tiktok.search import LIBRARY_LIMIT, SearchResult, normalize_search_results
-from ui.app_frame import LIBRARY_NAMES, MainFrame
+from ui.app_frame import LIBRARY_FIRST_BATCH, LIBRARY_NAMES, MainFrame
+from ui.background_library import SLOW_STEP_PAUSE_MS, STEP_PAUSE_MS
 from ui.download_controls import DownloadControlsMixin, already_downloaded
 from ui.shortcuts import ACCELERATOR_SPECS, DEFAULT_SHORTCUTS, normalize_shortcut
 from ui.webview_client import ACTIONS, PLATFORM_URLS
@@ -125,6 +126,62 @@ def test_own_profile_without_login_reports_the_error_and_stops_loading():
                       {'ok': False, 'error': 'Entre na sua conta do TikTok pela página (F6) para ver seus vídeos.'})
     frame._platform_error.assert_called_once()
     frame._start_library_worker.assert_not_called()
+
+
+ANA, BIA = 'https://www.tiktok.com/@ana', 'https://www.tiktok.com/@bia'
+
+
+def test_the_first_opening_waits_for_the_page_to_find_the_profile():
+    frame = mock_frame()
+    MainFrame.open_library(frame, 'liked')
+    frame._start_library_worker.assert_not_called()
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': ANA})
+    assert frame.platform_data['TikTok']['own_profile_url'] == ANA
+
+
+def test_a_profile_found_before_starts_the_reading_at_once_and_is_confirmed():
+    frame = mock_frame()
+    frame._show_library_screen.return_value = False  # the TikTok page is still to be opened
+    frame._read_known_profile.side_effect = lambda kind: MainFrame._read_known_profile(frame, kind)
+    frame.platform_data['TikTok']['own_profile_url'] = ANA
+    MainFrame.open_library(frame, 'liked')
+    frame._start_library_worker.assert_called_once_with('TikTok', 'liked', ANA)
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': ANA})
+    frame._start_library_worker.assert_called_once()  # not read twice
+    assert 'library_guess' not in frame.platform_data['TikTok']
+
+
+def test_another_account_makes_the_reading_start_over_on_its_profile():
+    frame = mock_frame()
+    frame._show_library_screen.return_value = False  # the TikTok page is still to be opened
+    frame._read_known_profile.side_effect = lambda kind: MainFrame._read_known_profile(frame, kind)
+    frame.platform_data['TikTok'].update(own_profile_url=ANA, library='liked', results=('old',))
+    MainFrame.open_library(frame, 'liked')
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': True, 'profile_url': BIA})
+    assert frame._start_library_worker.call_args.args == ('TikTok', 'liked', BIA)
+    data = frame.platform_data['TikTok']
+    assert data['own_profile_url'] == BIA and data['results'] == () and 'library' not in data
+
+
+def test_a_logged_out_page_stops_the_reading_of_the_remembered_profile():
+    frame = mock_frame()
+    frame._show_library_screen.return_value = False  # the TikTok page is still to be opened
+    frame._read_known_profile.side_effect = lambda kind: MainFrame._read_known_profile(frame, kind)
+    frame.platform_data['TikTok']['own_profile_url'] = ANA
+    MainFrame.open_library(frame, 'liked')
+    frame._cancel_library.reset_mock()
+    MainFrame._result(frame, 'TikTok', 'own_profile', 'liked', {'ok': False, 'error': 'Entre na sua conta.'})
+    frame._cancel_library.assert_called_once_with()
+    frame._platform_error.assert_called_once()
+
+
+def test_a_profile_read_from_the_open_page_is_remembered():
+    frame = mock_frame()
+    frame._list_on_screen.return_value = True
+    frame.platform_data['TikTok']['player_tab'] = 'liked'
+    MainFrame._own_profile_read(frame, 'liked', ANA)
+    assert frame.platform_data['TikTok']['own_profile_url'] == ANA
+    frame._start_library_worker.assert_called_once_with('TikTok', 'liked', ANA)
 
 
 def make_results(count):
@@ -305,12 +362,79 @@ def test_show_library_results_replaces_the_list_when_it_is_new():
 def test_starting_a_worker_silences_the_home_feed_and_replaces_the_previous_worker():
     frame = mock_frame()
     frame._library_worker = None
-    with patch('ui.background_library.BackgroundLibrary') as worker_class:
+    with patch('ui.background_library.BackgroundLibrary') as worker_class, \
+            patch('ui.app_frame.wx.Window.FindFocus', return_value=frame.player_tabs), \
+            patch('ui.app_frame.wx.CallAfter') as later:
         MainFrame._start_library_worker(frame, 'TikTok', 'liked', 'https://www.tiktok.com/@ana')
+    later.assert_called_once_with(frame._keep_focus, frame.player_tabs)
     frame.clients['TikTok'].set_active.assert_called_with(False)
     worker_class.return_value.start.assert_called_once()
     assert frame._library_worker is worker_class.return_value
     assert worker_class.call_args.args[1:3] == ('liked', 'https://www.tiktok.com/@ana')
+
+
+@pytest.mark.parametrize('where, taken_back', [('nowhere', True), ('window', True), ('list', False),
+                                               ('field', False)])
+def test_a_focus_lost_to_the_hidden_page_comes_back_where_it_was(where, taken_back):
+    frame = mock_frame()
+    frame._closing_app = False
+    focused = {'nowhere': None, 'window': frame.panel, 'list': frame.results_list,
+               'field': frame.query_field}[where]
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=focused):
+        MainFrame._keep_focus(frame, frame.player_tabs)
+    assert frame.player_tabs.SetFocus.called is taken_back
+    frame.results_list.SetFocus.assert_not_called()
+
+
+def test_a_focus_check_after_the_place_is_gone_does_nothing():
+    frame = mock_frame()
+    frame._closing_app = False
+    frame.player_tabs.IsShownOnScreen.return_value = False
+    with patch('ui.app_frame.wx.Window.FindFocus', return_value=None):
+        MainFrame._keep_focus(frame, frame.player_tabs)
+    frame.player_tabs.SetFocus.assert_not_called()
+
+
+def test_the_hidden_reading_page_can_never_take_the_focus():
+    from ui.background_library import BackgroundLibrary
+    with patch('ui.background_library.wx.Panel') as panel, patch('ui.background_library.html2') as html2, \
+            patch('ui.background_library.WebViewClient'):
+        BackgroundLibrary(Mock(), 'liked', 'https://www.tiktok.com/@ana', Mock(), Mock())
+    panel.return_value.Disable.assert_called_once_with()
+    html2.WebView.New.return_value.SetCanFocus.assert_called_with(False)
+
+
+def stepping_worker(fast_until):
+    from ui.background_library import BackgroundLibrary
+    worker = BackgroundLibrary.__new__(BackgroundLibrary)
+    worker.kind, worker.done, worker.platform, worker.created = 'liked', False, 'TikTok', 0.0
+    worker.steps, worker.step_began, worker.fast_until, worker.slowed = 0, None, fast_until, False
+    worker.on_update = Mock()
+    return worker
+
+
+@pytest.mark.parametrize('read, pause', [(14, STEP_PAUSE_MS), (49, STEP_PAUSE_MS), (50, SLOW_STEP_PAUSE_MS),
+                                         (300, SLOW_STEP_PAUSE_MS)])
+def test_the_list_is_read_fast_until_it_opens_and_slowly_after(read, pause):
+    worker = stepping_worker(50)
+    with patch('ui.background_library.wx.CallLater') as later:
+        worker._stepped({'ok': True, 'results': make_results(read), 'done': False})
+    assert later.call_args.args == (pause, worker._step)
+
+
+def test_a_search_page_keeps_its_fast_pace():
+    worker = stepping_worker(None)
+    with patch('ui.background_library.wx.CallLater') as later:
+        worker._stepped({'ok': True, 'results': make_results(300), 'done': False})
+    assert later.call_args.args[0] == STEP_PAUSE_MS
+
+
+def test_the_app_asks_for_speed_only_until_the_first_batch():
+    frame = mock_frame()
+    frame._library_worker = None
+    with patch('ui.background_library.BackgroundLibrary') as worker_class, patch('ui.app_frame.wx.CallAfter'):
+        MainFrame._start_library_worker(frame, 'TikTok', 'liked', ANA)
+    assert worker_class.call_args.kwargs['fast_until'] == LIBRARY_FIRST_BATCH
 
 
 def test_library_names_cover_both_tabs():
@@ -322,6 +446,8 @@ def test_background_library_steps_until_the_page_reports_done():
     from ui.background_library import BackgroundLibrary
     worker = BackgroundLibrary.__new__(BackgroundLibrary)
     worker.kind, worker.done = 'liked', False
+    worker.platform, worker.created, worker.steps, worker.step_began = 'TikTok', 0.0, 0, None
+    worker.fast_until = None
     worker.updates, worker.closed = [], False
     worker.on_update = lambda w, results, finished: worker.updates.append((len(results), finished))
     worker.on_error = Mock()
@@ -338,6 +464,8 @@ def test_background_library_reports_page_errors():
     from ui.background_library import BackgroundLibrary
     worker = BackgroundLibrary.__new__(BackgroundLibrary)
     worker.kind, worker.done = 'liked', False
+    worker.platform, worker.created, worker.steps, worker.step_began = 'TikTok', 0.0, 0, None
+    worker.fast_until = None
     worker.on_error = Mock()
     worker.timer = worker.load_timer = None
     worker.restarts, worker.step_generation = 0, 1
@@ -353,13 +481,39 @@ def test_background_library_starts_again_when_the_site_replaces_the_page():
     from ui.background_library import MAX_RESTARTS, BackgroundLibrary
     worker = BackgroundLibrary.__new__(BackgroundLibrary)
     worker.done, worker.started, worker.restarts, worker.step_generation = False, True, 0, 1
-    worker.client, worker.loaded, worker.failed = Mock(generation=2), Mock(), Mock()
+    worker.client, worker._wait_for_settled_load, worker.failed = Mock(generation=2), Mock(), Mock()
     for _ in range(MAX_RESTARTS):
         worker._stepped({'ok': False, 'error': 'A página mudou.'})
-    assert worker.loaded.call_count == MAX_RESTARTS and worker.started is False
+    assert worker._wait_for_settled_load.call_count == MAX_RESTARTS and worker.started is False
     worker.failed.assert_not_called()
     worker._stepped({'ok': False, 'error': 'A página mudou.'})
     worker.failed.assert_called_once_with('A página mudou.')
+
+
+def test_each_library_step_logs_its_timing_without_addresses_or_text():
+    from ui.background_library import BackgroundLibrary
+    worker = BackgroundLibrary.__new__(BackgroundLibrary)
+    worker.kind, worker.done, worker.platform = 'liked', False, 'TikTok'
+    worker.created, worker.steps, worker.step_began, worker.fast_until = 0.0, 0, None, None
+    worker.on_update = Mock()
+    # The app's own logger, whatever handlers an earlier test left on it.
+    with patch('ui.background_library.wx.CallLater'), patch('ui.background_library.get_logger') as get_logger:
+        worker._stepped({'ok': True, 'done': False, 'results': [{'url': 'https://www.tiktok.com/@ana/video/1'}],
+                         'timing': {'open_ms': 4200, 'scroll_ms': 1700, 'cards': 30, 'visibility': 'hidden',
+                                    'extra': 'https://example.test/?token=secret'}})
+    lines = [call.args[0] % call.args[1:] for call in get_logger.return_value.info.call_args_list]
+    line = next(line for line in lines if 'Library timing' in line)
+    assert 'step=1' in line and 'results=1' in line
+    assert 'open_ms=4200 scroll_ms=1700 cards=30 visibility=hidden' in line
+    assert 'tiktok.com' not in line and 'secret' not in line
+
+
+def test_step_timing_keeps_only_known_numbers():
+    from ui.background_library import step_timing
+    assert step_timing({}) == ''
+    assert step_timing({'timing': 'lento'}) == ''
+    assert step_timing({'timing': {'open_ms': 'muito', 'cards': True, 'visibility': '<script>',
+                                   'scroll_ms': 700.9}}) == 'scroll_ms=700'
 
 
 @pytest.mark.parametrize(('platform', 'filename', 'url', 'different_url'), [

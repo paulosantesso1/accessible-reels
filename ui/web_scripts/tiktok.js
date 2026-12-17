@@ -1725,6 +1725,11 @@
     }
   };
   const LIBRARY_LIMIT = 500;
+  // TikTok adds the next cards a little over a second after a scroll. Waiting for them,
+  // instead of a fixed pause, spares the step that would find the page unchanged.
+  const LIBRARY_GROWTH_WAIT_MS = 2000;
+  // Steps in a row without a new card before the list counts as complete.
+  const LIBRARY_IDLE_STEPS = 3;
 
   function findProfileTab(pattern) {
     return [...document.querySelectorAll('[role="tab"]')].find(
@@ -1746,7 +1751,10 @@
     const sent = () => window.__accessibleLists?.get(spec.source);
     const ended = () => sent()?.more === false;
     const complete = () => ended() && state.items.size >= sent().count;
-    let deadline = Date.now() + 10000;
+    // Timings only (no addresses or text), so the app can log where a slow listing spends its time.
+    const timing = {open_ms: 0, scroll_ms: 0, visibility: document.visibilityState};
+    const stepStart = Date.now();
+    let deadline = stepStart + 10000;
     if (!state.opened) {
       let tab = spec.tab();
       while (!tab && Date.now() < deadline) {
@@ -1760,22 +1768,30 @@
       deadline = Date.now() + 10000;
       while (!document.querySelector(spec.item) && !ended() && Date.now() < deadline) await sleep(50);
       state.opened = true;
+      timing.open_ms = Date.now() - stepStart;
     }
     const before = state.items.size;
     harvestLibrary(spec, state);
-    deadline = Date.now() + 1200;
+    // Waits for the cards the last step's scroll asked for (timed as scroll_ms). New videos are
+    // counted by link, not by cards: the grid may drop cards that scrolled away.
+    const waitStart = Date.now();
+    deadline = waitStart + LIBRARY_GROWTH_WAIT_MS;
     while (state.items.size === before && !complete() && Date.now() < deadline) {
       await sleep(50);
       harvestLibrary(spec, state);
     }
+    timing.scroll_ms = Date.now() - waitStart;
     if (state.items.size > before) state.idle = 0; else state.idle += 1;
-    const done = state.items.size >= LIBRARY_LIMIT || complete() || (ended() && state.idle > 0) || state.idle >= 5;
+    const done = state.items.size >= LIBRARY_LIMIT || complete() || (ended() && state.idle > 0) ||
+      state.idle >= LIBRARY_IDLE_STEPS;
+    const cards = [...document.querySelectorAll(spec.item)];
+    timing.cards = cards.length;
     if (!done) {
       // TikTok loads more cards only when the last row reaches the viewport.
-      [...document.querySelectorAll(spec.item)].pop()?.scrollIntoView({block: "end"});
+      cards.pop()?.scrollIntoView({block: "end"});
       window.scrollBy(0, window.innerHeight);
     }
-    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done};
+    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done, timing};
   }
 
   function harvestLibrary(spec, state) {
@@ -1805,7 +1821,41 @@
     return snapshot();
   }
 
+  // How long TikTok may take to draw a video opened inside the page before the
+  // app gives up and loads its address instead.
+  const OPEN_VIDEO_WAIT_MS = 6000;
+
+  // Opens a video the way TikTok's own links do: the page stays, its router draws
+  // the video and fetches only that video's data. Loading /@user/video/ID as a new
+  // document is what TikTok refuses after a burst of videos opened in a row.
+  // Answers {opened: false} when the router did not draw it; the app then loads
+  // the address as before.
+  async function openVideo(argument) {
+    let target;
+    try { target = new URL(String(argument || ""), location.href); } catch (_error) { target = null; }
+    const match = target && target.hostname === "www.tiktok.com" &&
+      target.pathname.match(/^\/@[^/]+\/video\/(\d{5,22})\/?$/);
+    if (!match) throw new Error("Endereço de vídeo inválido.");
+    // A login or error page has no router able to draw the video.
+    if (/\/login/.test(location.pathname) || !window.__reactRouterVersion) return {opened: false};
+    const id = match[1];
+    const shown = () => {
+      const video = activeVideo();
+      const wrapper = video?.closest("[id^='xgwrapper-']");
+      return Boolean(wrapper && wrapper.id.endsWith(`-${id}`) && (video.currentSrc || video.getAttribute("src")));
+    };
+    if (location.pathname.replace(/\/$/, "") !== target.pathname.replace(/\/$/, "")) {
+      history.pushState({}, "", target.pathname);
+      // The router reads the address again on popstate, as after "back".
+      window.dispatchEvent(new PopStateEvent("popstate", {state: {}}));
+    }
+    const deadline = Date.now() + OPEN_VIDEO_WAIT_MS;
+    while (!shown() && Date.now() < deadline) await sleep(150);
+    return {opened: shown()};
+  }
+
   async function execute(action, argument) {
+    if (action === "open_video") return openVideo(argument);
     if (action === "own_profile") return ownProfile();
     if (action === "library_step") return libraryStep(argument);
     if (action === "search_step") {

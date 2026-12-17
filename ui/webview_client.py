@@ -22,7 +22,7 @@ ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description'
            'refresh_info', 'volume_up', 'volume_down', 'speed_up', 'speed_down', 'toggle_mute', 'comments',
            'close_comments', 'toggle_like', 'toggle_favorite', 'toggle_follow', 'not_interested',
            'profile_follow', 'collect_search_results', 'download_link', 'diagnostics', 'own_profile', 'library_step', 'search_step',
-           'post_comment', 'toggle_live_chat', 'read_live_chat'}
+           'post_comment', 'toggle_live_chat', 'read_live_chat', 'open_video'}
 # Clicks and key presses a page may ask for in one command. Replying opens the
 # comments, may expand two threads, then presses Responder, the field, Publicar
 # and the close button.
@@ -39,6 +39,11 @@ MAX_AUTOMATIC_REARMS = 2
 # A load error saying the navigation was "aborted" only means that another
 # navigation replaced it. It is a failure only if no page loads afterwards.
 ABORT_GRACE_MS = 4000
+# A refused result is loaded again after this long. TikTok refuses its video
+# pages for tens of seconds after a burst of requests, so retrying it at once
+# only lands inside the same refusal.
+RESULT_RETRY_MS = 1200
+TIKTOK_VIDEO_RETRY_MS = 20000
 # Instagram answers an unknown route with a 404 page titled "Page não está
 # disponível" / "Page isn't available". Right after a login the site itself can
 # redirect there; the app then returns to the Reels instead of leaving the user
@@ -102,7 +107,7 @@ QUIET_START = """try {
     sessionStorage.setItem('accessible-reels-quiet', '1');
 } catch (_) {}"""
 # Asking for playback or for another video ends the silence of a listing page.
-PLAYBACK_ACTIONS = {'play', 'toggle', 'next', 'previous'}
+PLAYBACK_ACTIONS = {'play', 'toggle', 'next', 'previous', 'open_video'}
 
 
 def scripts_for(platform):
@@ -359,7 +364,13 @@ class WebViewClient:
                     self._after_load_expected_url = expected_url
                     self._after_load_unexpected = unexpected
                     self.view.LoadURL(url)
-            wx.CallLater(1200, retry)
+            delay = RESULT_RETRY_MS
+            if self.platform == 'TikTok' and '/video/' in url:
+                delay = TIKTOK_VIDEO_RETRY_MS
+                if self.on_notice:
+                    self.on_notice(f'O TikTok recusou abrir o vídeo agora. Tentando de novo em '
+                                   f'{delay // 1000} segundos.')
+            wx.CallLater(delay, retry)
             return
         # Clear failed-navigation state before notifying callers, which can
         # synchronously start a recovery navigation with its own callback.
@@ -372,9 +383,14 @@ class WebViewClient:
         self._retry_expected_url = None
         self._retry_unexpected = None
         logger.warning('WebView load error: platform=%s target=%s', self.platform, target)
+        refused_video = self.platform == 'TikTok' and '/video/' in (self.target_url or '')
         if pending:
             pending['timer'].Stop()
             pending['callback']({'ok': False, 'error': 'Falha ao carregar a página. Tente recarregar.'})
+            return
+        if refused_video:
+            self.on_error('O TikTok continua recusando abrir este vídeo. Isso costuma passar em um minuto; '
+                          'tente de novo depois ou abra outro.')
             return
         self.on_error('A plataforma recusou carregar esta página. Tente outro resultado ou recarregue.')
 
@@ -406,6 +422,40 @@ class WebViewClient:
         self._unavailable_recovered = False
         self._stop_abort_watch()
         self.view.LoadURL(url)
+
+    def open_video(self, url, after_load=None):
+        """Open a TikTok video inside the page already loaded, loading its address only if that fails.
+
+        TikTok refuses a run of /video/ documents loaded in a row for tens of
+        seconds; its own router fetches only the video's data and is not refused.
+        """
+        current = self.view.GetCurrentURL() if self.alive else ''
+        if (self.platform != 'TikTok' or not self.alive or not self.ready or not self.active
+                or self.pending or not belongs_to_platform(current, 'TikTok')):
+            self.navigate(url, after_load)
+            return
+        generation = self.generation
+        self.target_url = url
+
+        def opened(result):
+            if not self.alive:
+                return
+            if self.generation != generation:
+                # A new document replaced the page meanwhile. When it is still this
+                # video's, the usual step after its load starts it.
+                if self.target_url == url and after_load and not self.after_load:
+                    self.after_load = after_load
+                return
+            if isinstance(result, dict) and result.get('ok') and result.get('opened'):
+                logger.info('Video opened inside the page: platform=%s', self.platform)
+                if after_load:
+                    after_load()
+                return
+            logger.info('Video not drawn inside the page; loading its address: platform=%s error=%s',
+                        self.platform, isinstance(result, dict) and bool(result.get('error')))
+            self.navigate(url, after_load)
+
+        self.execute('open_video', url, opened)
 
     def set_active(self, active):
         self.active = active

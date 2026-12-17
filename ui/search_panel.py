@@ -81,6 +81,11 @@ class SearchPanelMixin:
         self._sync_player_tabs()
         self.query_field.GetParent().Layout()
 
+    def _focus_query(self):
+        """The search field, on the search screen: a tab's list has no field."""
+        self._show_list_screen()
+        self.query_field.SetFocus()
+
     def _leave_other_platform_list(self):
         """A tab's list belongs to its platform: another one starts at its Player."""
         if (self.activities.GetSelection() != 2 or getattr(self, '_list_kind', None) is None
@@ -259,6 +264,11 @@ class SearchPanelMixin:
         if focused not in controls:
             return False
         offset = -1 if key == wx.WXK_UP else 1
+        if (offset > 0 and focused is self.results_list and not self.results_list.GetCount()
+                and getattr(self, '_list_kind', None) and getattr(self, '_search_loading', False) is True):
+            # Below a tab's list there is nothing else: say why it is still empty.
+            self.status('A lista ainda está carregando.')
+            return True
         if focused is self.results_list:
             # The list keeps the arrows until its edge, and then lets them out.
             edge = 0 if offset < 0 else self.results_list.GetCount() - 1
@@ -266,8 +276,9 @@ class SearchPanelMixin:
                 return False
         index = controls.index(focused) + offset
         if 0 <= index < len(controls):
-            if controls[index] is self.results_list and not self.results_list.GetCount():
-                # An empty list has nothing to read; go past it.
+            if (controls[index] is self.results_list and not self.results_list.GetCount()
+                    and getattr(self, '_list_kind', None) is None):
+                # An empty search list has nothing to read; go past it.
                 index += offset
             controls[index].SetFocus()
         return True

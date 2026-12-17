@@ -94,6 +94,31 @@ def test_first_step_already_returns_the_first_cards(page):
     assert len(first['results']) >= 16
 
 
+def test_library_steps_report_where_their_time_went(page):
+    first, second = steps(page, 'liked', limit=2)[:2]
+    assert set(first['timing']) == {'open_ms', 'scroll_ms', 'cards', 'visibility'}
+    assert first['timing']['open_ms'] >= 0 and first['timing']['cards'] >= 16
+    # The first cards are already there; the next step waits for those its scroll asked for.
+    assert first['timing']['scroll_ms'] < 100 and second['timing']['scroll_ms'] >= 0
+    # Only the step that opened the tab spends time opening it.
+    assert second['timing']['open_ms'] == 0
+
+
+def test_cards_that_arrive_after_the_scroll_are_read_by_the_next_step_without_a_wasted_one(page):
+    load_tiktok_page(page, '/@ana', PROFILE)
+    install_embedded_tiktok(page)
+    # Like TikTok, the next cards come a moment after the scroll, not at once.
+    page.evaluate("""() => {
+      window.addEventListener('scroll', event => {
+        if (event.isTrusted) { event.stopImmediatePropagation(); setTimeout(() => window.dispatchEvent(new Event('scroll')), 600); }
+      }, {capture: true});
+    }""")
+    first = page.evaluate('command("library_step", "liked")')
+    second = page.evaluate('command("library_step", "liked")')
+    assert len(second['results']) > len(first['results'])
+    assert 500 <= second['timing']['scroll_ms'] < 2000
+
+
 def test_favorites_tab_is_found_by_its_label(page):
     final = steps(page, 'favorites')[-1]
     assert final['ok'] is True and final['done'] is True

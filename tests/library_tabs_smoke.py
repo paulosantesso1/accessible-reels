@@ -36,7 +36,7 @@ def main():
          patch('ui.app_frame.can_self_update', return_value=False), \
          patch('ui.app_frame.has_seen_current_release', return_value=True), \
          patch('ui.app_frame.take_whats_new', return_value=None), \
-         patch('video_download.check_for_ytdlp_updates'), \
+         patch('video_download.auto_update_ytdlp'), \
          patch('ui.app_frame.WebViewClient', side_effect=client), \
          patch('ui.background_library.BackgroundLibrary') as worker_class, \
          patch('ui.player_panel.save_download_settings'), \

@@ -150,6 +150,17 @@ def test_the_page_loading_does_not_talk_over_a_running_search(loading, after_loa
     assert frame.status.called is spoken
 
 
+@pytest.mark.parametrize('list_mode, after_load, spoken', [(True, Mock(), False), (False, Mock(), True),
+                                                       (True, None, True)])
+def test_a_video_opened_from_a_list_does_not_say_the_page_loaded(list_mode, after_load, spoken):
+    """Opening and playback are already announced; F5 or the feed still say it."""
+    frame = Mock(_active_name='TikTok', _closing_app=False, _pending_page_focus=None, _search_loading=False,
+                 platform_data={'TikTok': {'is_list_mode': list_mode}},
+                 clients={'TikTok': Mock(active=True, after_load=after_load)})
+    MainFrame.loaded(frame, 'TikTok')
+    assert frame.status.called is spoken
+
+
 @pytest.mark.parametrize('argument, before, message', [
     (None, (), 'Pesquisa concluída. 2 resultados. Use as setas para escolher e Enter para abrir.'),
 ])
@@ -308,6 +319,7 @@ def test_load_more_waits_for_the_list_still_loading():
 def test_the_hidden_search_page_stays_open_at_the_limit_and_resumes():
     from ui.background_library import BackgroundSearch
     worker = BackgroundSearch.__new__(BackgroundSearch)
+    worker.kind, worker.platform, worker.created, worker.steps, worker.step_began = 'search', 'TikTok', 0.0, 0, None
     worker.done, worker.busy, worker._resume, worker.timer = False, True, False, Mock()
     worker.limit, worker.updates = 150, []
     worker.on_update = lambda w, results, finished: worker.updates.append((len(results), finished))
@@ -331,7 +343,7 @@ def test_opening_the_search_starts_from_an_empty_field(host):
     frame._tiktok_follow_verification_active.return_value = False
     MainFrame.dispatch(frame, 'search')
     assert host.query_field.GetValue() == ''
-    frame._show_list_screen.assert_called_once_with()
+    frame._focus_query.assert_called_once_with()
 
 
 def test_a_search_with_no_results_keeps_the_text_to_be_fixed():
@@ -341,7 +353,7 @@ def test_a_search_with_no_results_keeps_the_text_to_be_fixed():
     MainFrame._result(frame, 'TikTok', 'collect_search_results', None, {'ok': True, 'results': []})
     frame.query_field.ChangeValue.assert_not_called()
     frame.query_field.Clear.assert_not_called()
-    frame.query_field.SetFocus.assert_called_once_with()
+    frame._focus_query.assert_called_once_with()
 
 
 @pytest.mark.parametrize('kind, data, list_shown', [
@@ -369,3 +381,85 @@ def test_the_list_of_a_tab_stays_with_its_platform():
     frame._list_kind = None  # the search follows the platform, as always
     SearchPanelMixin._leave_other_platform_list(frame)
     frame._show_player_page.assert_not_called()
+
+
+
+class Screen(SearchPanelMixin, wx.Frame):
+    """The real search page, built as the app builds it, below real tabs, in a window never shown."""
+
+    def __init__(self):
+        super().__init__(None)
+        self.player_tabs = wx.Notebook(self)
+        self.activities = wx.Simplebook(self)
+        for _ in range(2):  # the Player and the comments come before the search
+            self.activities.AddPage(wx.Panel(self.activities), '')
+        self.platform_data, self._active_name = {'TikTok': {}}, 'TikTok'
+        for handler in ('search', '_query_key_down', 'open_result', '_result_selected', '_results_key_down',
+                        'load_more_results', '_keep_tab_in_app', 'home', '_sync_player_tabs'):
+            setattr(self, handler, Mock())
+        MainFrame._build_search(self)
+
+
+@pytest.fixture
+def screen():
+    app = wx.App(clearSigInt=False)
+    frame = Screen()
+    yield frame
+    frame.Destroy()
+    app.Destroy()
+
+
+def test_the_search_shortcut_on_a_tab_list_shows_the_field(screen):
+    screen._show_list_screen('liked')
+    screen._focus_query()
+    assert screen.query_field.IsShown() and screen._list_kind is None
+
+
+def test_tab_on_a_tab_list_goes_only_to_the_tabs(screen):
+    screen._show_list_screen('liked')
+    screen.activities.GetSelection = Mock(return_value=2)
+    screen.live_chat_list = screen.live_chat_details_field = None  # the other pages are not built here
+    event = Mock(GetEventObject=Mock(return_value=screen.results_list))
+    event.GetKeyCode.return_value = wx.WXK_TAB
+    event.ControlDown.return_value = event.AltDown.return_value = event.ShiftDown.return_value = False
+    with patch.object(screen.player_tabs, 'SetFocus') as tabs:
+        MainFrame._keep_tab_in_app(screen, event)
+    tabs.assert_called_once_with()
+
+
+def tab_list_keys(screen, count, loading=True):
+    screen._show_list_screen('liked')
+    screen.results_list.Set([f'v{i}' for i in range(count)])
+    screen.activities.GetSelection = Mock(return_value=2)
+    screen.status, screen._search_loading = Mock(), loading
+    moved = []
+    for control in (screen.player_tabs, screen.results_list):
+        control.SetFocus = lambda c=control: moved.append(c)
+    return moved
+
+
+def test_down_on_a_tab_list_still_loading_says_so(screen):
+    moved = tab_list_keys(screen, 0)
+    assert screen._search_key(key_event(wx.WXK_DOWN), screen.results_list) is True
+    assert moved == []
+    screen.status.assert_called_once_with('A lista ainda está carregando.')
+
+
+def test_down_on_an_empty_tab_list_that_finished_says_nothing_untrue(screen):
+    tab_list_keys(screen, 0, loading=False)
+    screen._search_key(key_event(wx.WXK_DOWN), screen.results_list)
+    screen.status.assert_not_called()
+
+
+def test_up_on_a_tab_list_goes_back_to_the_tabs(screen):
+    moved = tab_list_keys(screen, 0)
+    screen._search_key(key_event(wx.WXK_UP), screen.results_list)
+    assert moved == [screen.player_tabs]
+
+
+def test_arrows_walk_a_tab_list_and_leave_only_at_its_edges(screen):
+    moved = tab_list_keys(screen, 3)
+    screen.results_list.SetSelection(1)
+    assert screen._search_key(key_event(wx.WXK_DOWN), screen.results_list) is False
+    assert screen._search_key(key_event(wx.WXK_UP), screen.results_list) is False
+    assert moved == []

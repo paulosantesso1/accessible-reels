@@ -355,9 +355,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
 
         wx.CallLater(600, self._show_new_release_notes_if_needed)
 
-        # Adiciona verificação de update do motor de downloads (yt-dlp)
-        from video_download import check_for_ytdlp_updates
-        wx.CallLater(3000, lambda: check_for_ytdlp_updates(self))
+        # The download engine (yt-dlp) refreshes itself in the background, without a dialog.
+        from video_download import auto_update_ytdlp
+        wx.CallLater(3000, auto_update_ytdlp)
         
         wx.CallAfter(self.show_whats_new)
 
@@ -533,8 +533,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if ready is None:
             return
         self.status(f'Carregando seus vídeos {LIBRARY_NAMES[kind]} do TikTok...')
-        if ready and not self.clients['TikTok'].read_own_profile(
-                lambda url: self._own_profile_read(kind, url)):
+        if not ready:
+            self._read_known_profile(kind)
+        elif not self.clients['TikTok'].read_own_profile(lambda url: self._own_profile_read(kind, url)):
             self._own_profile_read(kind, None)
 
     def _show_library_screen(self, name, kind, url, after_load=None):
@@ -545,6 +546,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         `url`. None when the platform could not be shown.
         """
         self._cancel_library()
+        self._library_requested = time.monotonic()
         if getattr(self, '_live_chat_open', False) is True:
             self._close_live_chat(notify=False)
         client = self.clients.get(name)
@@ -584,6 +586,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 or self.platform_data['TikTok'].get('player_tab') != kind):
             return
         if profile_url:
+            self.platform_data['TikTok']['own_profile_url'] = profile_url
             self._start_library_worker('TikTok', kind, profile_url)
         elif self.clients['TikTok'].pending:
             # Leaving the page now would report that command as a failure.
@@ -591,6 +594,17 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         else:
             self._open_library_page('TikTok', PLATFORM_URLS['TikTok'],
                                     lambda: self.dispatch('own_profile', kind))
+            self._read_known_profile(kind)
+
+    def _read_known_profile(self, kind):
+        """Start with the profile found earlier in this session while the page loads.
+
+        The page still confirms it, and another account makes the reading start over.
+        """
+        known = self.platform_data['TikTok'].get('own_profile_url')
+        if known:
+            self.platform_data['TikTok']['library_guess'] = known
+            self._start_library_worker('TikTok', kind, known)
 
     def _open_youtube_library(self, kind):
         """Liked Shorts, listed by a hidden page while the visible one stays where it is."""
@@ -617,24 +631,31 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _start_library_worker(self, name, kind, profile_url):
         """List the account's tab on a hidden page, so videos can be opened meanwhile."""
         from ui.background_library import BackgroundLibrary
-        client = self.clients[name]
         # The page that was only used to find the list must be silent.
-        client.set_active(False)
+        self.clients[name].set_active(False)
         self._cancel_library()
+        logger.info('Library timing: platform=%s kind=%s profile_ready at=%.1fs', name, kind,
+                    self._library_since_request())
         try:
             worker = BackgroundLibrary(
                 self.panel, kind, profile_url,
                 lambda w, raw, done: self._library_update(w, name, kind, raw, done),
                 lambda w, message: self._library_error(w, name, kind, message),
-                platform=name,
+                platform=name, fast_until=LIBRARY_FIRST_BATCH,
             )
             self._library_worker = worker
+            before = wx.Window.FindFocus()
             worker.start()
+            wx.CallAfter(self._keep_focus, before)
         except Exception:
             logger.exception('Could not start the liked/saved list worker')
             self._library_worker = None
             self._set_search_loading(False)
             self.status('Não foi possível carregar a lista.')
+
+    def _library_since_request(self):
+        requested = getattr(self, '_library_requested', None)
+        return time.monotonic() - requested if requested else 0.0
 
     def _cancel_library(self):
         worker = getattr(self, '_library_worker', None)
@@ -667,6 +688,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             data['results'] = results
             if self._active_name == name:
                 self._show_library_results(results, first)
+        if first or finished:
+            logger.info('Library timing: platform=%s kind=%s %s results=%d at=%.1fs', name, kind,
+                        'list_shown' if first else 'list_complete', len(results), self._library_since_request())
         if first:
             data['result_index'] = 0
             self._set_search_loading(False)
@@ -693,6 +717,18 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self._list_news(name, message)
         elif grown:
             self.SetStatusText(f'Carregando seus vídeos {label}: {len(results)}...')
+
+    def _keep_focus(self, before):
+        """Creating the hidden page must not move the focus the person had.
+
+        Only a focus that went nowhere useful is brought back; one the person moved stays.
+        """
+        if self._closing_app or before is None or not before.IsShownOnScreen():
+            return
+        focused = wx.Window.FindFocus()
+        if focused is None or focused is self.panel:
+            logger.info('Library focus: taken back from=%s', focused.GetName() if focused else None)
+            before.SetFocus()
 
     def _show_library_results(self, results, replace):
         """Append new cards to the visible list without disturbing the user's position."""
@@ -1582,8 +1618,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             (),
         )[self.activities.GetSelection()]
         
-        # Filtra caso a aba ainda esteja sendo montada
-        controls = tuple(c for c in controls if c is not None)
+        # Filtra caso a aba ainda esteja sendo montada; controles ocultos saem da ordem.
+        controls = tuple(c for c in controls if c is not None and c.IsShown())
         
         source = event.GetEventObject()
         try:
@@ -1817,8 +1853,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if self._pending_page_focus is self.current():
             wx.CallAfter(self._enter_page, self.current())
-        elif not (self.clients[platform].after_load and getattr(self, '_search_loading', False) is True):
-            # A search has just said it is running, and will say when it is done.
+        elif not (self.clients[platform].after_load and (
+                getattr(self, '_search_loading', False) is True
+                or self.platform_data.get(platform, {}).get('is_list_mode') is True)):
+            # A search has just said it is running, and will say when it is done. A video
+            # opened from a list or a search was announced, and its playback will be too.
             self.status(f'{platform} carregado. F6 alterna entre a página e os controles.')
         # The page bridge is ready at this point. Refreshing here, rather than
         # waiting for F5, populates details on the first video that is opened.
@@ -1848,8 +1887,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self._reply_to_selected()
             return
         if not self.platform_data.get(self._active_name, {}).get('results'):
-            self._show_list_screen()
-            self.query_field.SetFocus()
+            self._focus_query()
             self.status('Faça uma pesquisa para carregar a lista de resultados.')
             return
         client = self.clients[self._active_name]
@@ -1986,10 +2024,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             play_sound('pesquisar')
             if getattr(self, '_list_kind', None) and self.activities.GetSelection() == 2:
                 self._stop_unopened_library()
-            self._show_list_screen()
             # A new search starts from an empty field; the last one stays in the list.
             self.query_field.ChangeValue('')
-            self.query_field.SetFocus()
+            self._focus_query()
             return
         if action == 'write_comment':
             self.write_comment()
@@ -2223,6 +2260,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if result.get('ok') is not True:
             logger.warning('Command failed: platform=%s action=%s message=%s details=%s',
                            name, action, result.get('error'), result.get('details'))
+            if action == 'own_profile' and self.platform_data.get(name, {}).pop('library_guess', None):
+                # No account to confirm the remembered profile: its list must not open.
+                self._cancel_library()
             self._platform_error(name, result.get('error') or 'A rede não confirmou o comando.')
             return
         logger.info('Command completed: platform=%s action=%s', name, action)
@@ -2236,7 +2276,15 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self._read_player_states(name=name)
         active = name == self._active_name
         if name == 'TikTok' and action == 'own_profile':
+            guess = data.pop('library_guess', None)
             if argument in LIBRARY_NAMES and result.get('profile_url'):
+                data['own_profile_url'] = result['profile_url']
+                if guess == result['profile_url']:
+                    return  # the remembered profile was right and is already being read
+                if guess:
+                    logger.info('Library: the remembered profile changed; reading again')
+                    data['results'] = ()
+                    data.pop('library', None)
                 self._start_library_worker('TikTok', argument, result['profile_url'])
             else:
                 self._set_search_loading(False)
@@ -2377,7 +2425,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if opening_profile:
                 data['is_list_mode'] = False
                 self._set_search_loading(False)
-                self.query_field.SetFocus()
+                self._focus_query()
                 message = 'Nenhum vídeo foi encontrado neste perfil. Verifique se a plataforma pede login (F6).'
             elif name == 'Instagram' and not self._results and self._try_instagram_search_fallback(data):
                 return
@@ -2390,7 +2438,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                     play_sound('lista')
                     message = search_done_message(len(self._results))
                 else:
-                    self.query_field.SetFocus()
+                    self._focus_query()
                     message = 'Nenhum vídeo encontrado. Verifique sua pesquisa ou se a plataforma pede login (F6).'
         elif action == 'diagnostics':
             message = result.get('message', 'Página incorporada conectada.')
@@ -2585,8 +2633,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.platform_data[name]['is_list_mode'] = True
         self.platform_data[name]['refresh_after_play'] = True
         self.clients[name].set_active(True)
-        self.clients[name].navigate(self._results[index].url,
-                                    lambda: self.dispatch('play') if name == self._active_name else None)
+        self.clients[name].open_video(self._results[index].url,
+                                      lambda: self.dispatch('play') if name == self._active_name else None)
         self._reset_player_video(name)
         self.focus_controls()
         self.status(f'Abrindo vídeo. Esc volta à lista; {self._feed_shortcut()} volta ao feed.')

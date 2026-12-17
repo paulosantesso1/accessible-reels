@@ -69,11 +69,11 @@ def main():
 
         def opened():
             client = frame.clients[frame._active_name]
-            assert client.navigate.call_args.args[0] == frame._results[1].url
+            assert client.open_video.call_args.args[0] == frame._results[1].url
             assert frame.activities.GetSelection() == 0
             assert frame.player_focus_target.IsShownOnScreen()
             assert wx.Window.FindFocus() is frame.player_focus_target
-            client.navigate.call_args.args[1]()
+            client.open_video.call_args.args[1]()
             assert client.execute.call_args.args[0] == 'play'
             client.execute.call_args.args[2]({'ok': True, 'paused': False})
             menu('return_results')
