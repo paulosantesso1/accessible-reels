@@ -22,7 +22,7 @@ from ui.download_controls import DownloadControlsMixin
 from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVAILABLE, comment_time_text,
                                 order_has_data, sort_comments)
 from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_result
-from ui.search_panel import SearchPanelMixin, merge_search_results, search_done_message
+from ui.search_panel import SEARCH_HINT, SearchPanelMixin, merge_search_results, search_done_message
 from ui.start_menu import StartMenuMixin
 from ui.sounds import MenuSoundsMixin, play as play_sound
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
@@ -1132,7 +1132,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _build_search(self):
         page = wx.Panel(self.activities)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(page, label='Pesquisar vídeos:'), 0, wx.ALL, 5)
+        # Shown instead of the search field when the list holds liked or saved videos.
+        self.library_heading = wx.StaticText(page, label='Vídeos curtidos')
+        self.library_heading.Hide()
+        sizer.Add(self.library_heading, 0, wx.ALL, 5)
+        self.search_title = wx.StaticText(page, label='Pesquisar vídeos:')
+        sizer.Add(self.search_title, 0, wx.ALL, 5)
         self.query_field = wx.TextCtrl(page, style=wx.TE_PROCESS_ENTER)
         self.query_field.SetName('Termo da pesquisa')
         self.query_field.Bind(wx.EVT_TEXT_ENTER, self.search)
@@ -1152,7 +1157,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.results_list.Bind(wx.EVT_LISTBOX, self._result_selected)
         self.results_list.Bind(wx.EVT_KEY_DOWN, self._results_key_down)
         sizer.Add(self.results_list, 1, wx.EXPAND | wx.ALL, 5)
-        sizer.Add(wx.StaticText(page, label='Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. No vídeo, Esc volta à lista; na lista, Esc volta ao feed.'), 0, wx.ALL, 5)
+        self.search_hint = wx.StaticText(page, label=SEARCH_HINT)
+        sizer.Add(self.search_hint, 0, wx.ALL, 5)
         self.load_more_button = wx.Button(page, label='Carregar mais resultados')
         self.load_more_button.SetName('Carregar mais resultados da pesquisa')
         self.load_more_button.Bind(wx.EVT_BUTTON, self.load_more_results)
@@ -1522,7 +1528,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 return
             elif self.activities.GetSelection() == 2:
                 controls = (self.query_field, self.results_list, getattr(self, 'load_more_button', None), getattr(self, 'feed_button', None))
-                controls = tuple(c for c in controls if c is not None)
+                # The liked and saved lists hide the search field and its button.
+                controls = tuple(c for c in controls if c is not None and c.IsShown())
                 try:
                     index = controls.index(focused)
                 except ValueError:
@@ -1583,8 +1590,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             (),
         )[self.activities.GetSelection()]
         
-        # Filtra caso a aba ainda esteja sendo montada
-        controls = tuple(c for c in controls if c is not None)
+        # Filtra caso a aba ainda esteja sendo montada; controles ocultos saem da ordem.
+        controls = tuple(c for c in controls if c is not None and c.IsShown())
         
         source = event.GetEventObject()
         try:
@@ -1815,8 +1822,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if self._pending_page_focus is self.current():
             wx.CallAfter(self._enter_page, self.current())
-        elif not (self.clients[platform].after_load and getattr(self, '_search_loading', False) is True):
-            # A search has just said it is running, and will say when it is done.
+        elif not (self.clients[platform].after_load and (
+                getattr(self, '_search_loading', False) is True
+                or self.platform_data.get(platform, {}).get('is_list_mode') is True)):
+            # A search has just said it is running, and will say when it is done. A video
+            # opened from a list or a search was announced, and its playback will be too.
             self.status(f'{platform} carregado. F6 alterna entre a página e os controles.')
         # The page bridge is ready at this point. Refreshing here, rather than
         # waiting for F5, populates details on the first video that is opened.
@@ -1847,7 +1857,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if not self.platform_data.get(self._active_name, {}).get('results'):
             self.activities.SetSelection(2)
-            self.query_field.SetFocus()
+            self._focus_query()
             self.status('Faça uma pesquisa para carregar a lista de resultados.')
             return
         client = self.clients[self._active_name]
@@ -1860,7 +1870,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._restore_fields()
         self.activities.SetSelection(2)
         self.results_list.SetFocus()
-        self.status(f'{len(self._results)} resultados. Enter abre; {self._feed_shortcut()} volta ao feed.')
+        library = LIBRARY_NAMES.get(self.platform_data[self._active_name].get('library'))
+        count = f'{len(self._results)} vídeos {library}' if library else f'{len(self._results)} resultados'
+        self.status(f'{count}. Enter abre; {self._feed_shortcut()} volta ao feed.')
 
     def reload(self, event=None):
         if self.current():
@@ -1980,7 +1992,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.activities.SetSelection(2)
             # A new search starts from an empty field; the last one stays in the list.
             self.query_field.ChangeValue('')
-            self.query_field.SetFocus()
+            self._focus_query()
             return
         if action == 'write_comment':
             self.write_comment()
@@ -2379,7 +2391,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if opening_profile:
                 data['is_list_mode'] = False
                 self._set_search_loading(False)
-                self.query_field.SetFocus()
+                self._focus_query()
                 message = 'Nenhum vídeo foi encontrado neste perfil. Verifique se a plataforma pede login (F6).'
             elif name == 'Instagram' and not self._results and self._try_instagram_search_fallback(data):
                 return
@@ -2392,7 +2404,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                     play_sound('lista')
                     message = search_done_message(len(self._results))
                 else:
-                    self.query_field.SetFocus()
+                    self._focus_query()
                     message = 'Nenhum vídeo encontrado. Verifique sua pesquisa ou se a plataforma pede login (F6).'
         elif action == 'diagnostics':
             message = result.get('message', 'Página incorporada conectada.')

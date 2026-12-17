@@ -150,6 +150,17 @@ def test_the_page_loading_does_not_talk_over_a_running_search(loading, after_loa
     assert frame.status.called is spoken
 
 
+@pytest.mark.parametrize('list_mode, after_load, spoken', [(True, Mock(), False), (False, Mock(), True),
+                                                       (True, None, True)])
+def test_a_video_opened_from_a_list_does_not_say_the_page_loaded(list_mode, after_load, spoken):
+    """Opening and playback are already announced; F5 or the feed still say it."""
+    frame = Mock(_active_name='TikTok', _closing_app=False, _pending_page_focus=None, _search_loading=False,
+                 platform_data={'TikTok': {'is_list_mode': list_mode}},
+                 clients={'TikTok': Mock(active=True, after_load=after_load)})
+    MainFrame.loaded(frame, 'TikTok')
+    assert frame.status.called is spoken
+
+
 @pytest.mark.parametrize('argument, before, message', [
     (None, (), 'Pesquisa concluída. 2 resultados. Use as setas para escolher e Enter para abrir.'),
 ])
@@ -342,4 +353,99 @@ def test_a_search_with_no_results_keeps_the_text_to_be_fixed():
     MainFrame._result(frame, 'TikTok', 'collect_search_results', None, {'ok': True, 'results': []})
     frame.query_field.ChangeValue.assert_not_called()
     frame.query_field.Clear.assert_not_called()
-    frame.query_field.SetFocus.assert_called_once_with()
+    frame._focus_query.assert_called_once_with()
+
+
+class Screen(SearchPanelMixin, wx.Frame):
+    """The real search page, built as the app builds it, in a window never shown."""
+
+    def __init__(self):
+        super().__init__(None)
+        self.activities = wx.Simplebook(self)
+        for handler in ('search', '_query_key_down', 'open_result', '_result_selected', '_results_key_down',
+                        'load_more_results', '_keep_tab_in_app', 'home'):
+            setattr(self, handler, Mock())
+        MainFrame._build_search(self)
+
+
+@pytest.fixture
+def screen():
+    app = wx.App(clearSigInt=False)
+    frame = Screen()
+    yield frame
+    frame.Destroy()
+    app.Destroy()
+
+
+def search_parts(screen):
+    return {control: control.IsShown() for control in (screen.search_title, screen.query_field,
+                                                        screen.load_more_button)}
+
+
+def test_the_liked_list_has_a_screen_of_its_own_without_the_search(screen):
+    screen._name_results('liked')
+    assert screen.library_heading.IsShown() and screen.library_heading.GetLabel() == 'Vídeos curtidos'
+    assert not any(search_parts(screen).values())
+    assert screen.feed_button.IsShown() and screen.results_list.IsShown()
+    assert 'Seta para baixo' not in screen.search_hint.GetLabel()
+    screen._name_results('favorites')
+    assert screen.library_heading.GetLabel() == 'Vídeos favoritos'
+
+
+def test_a_search_brings_the_search_field_back(screen):
+    screen._name_results('liked')
+    screen._name_results()
+    assert all(search_parts(screen).values())
+    assert not screen.library_heading.IsShown()
+    assert screen.results_list.GetName() == 'Resultados da pesquisa'
+
+
+def test_the_search_shortcut_on_the_liked_list_shows_the_field(screen):
+    screen._name_results('liked')
+    screen._focus_query()
+    assert screen.query_field.IsShown()
+    assert screen.results_list.GetName() == 'Vídeos curtidos'  # the list itself is still the liked one
+
+
+def test_hidden_search_controls_leave_the_tab_order(screen):
+    screen._name_results('liked')
+    screen.activities.GetSelection = Mock(return_value=2)
+    screen.live_chat_list = screen.live_chat_details_field = None  # the other pages are not built here
+    event = Mock(GetEventObject=Mock(return_value=screen.results_list))
+    event.GetKeyCode.return_value = wx.WXK_TAB
+    event.ControlDown.return_value = event.AltDown.return_value = event.ShiftDown.return_value = False
+    with patch.object(screen.feed_button, 'SetFocus') as feed:
+        MainFrame._keep_tab_in_app(screen, event)
+    feed.assert_called_once_with()
+
+
+def library_keys(screen, count):
+    screen._name_results('liked')
+    screen.results_list.Set([f'v{i}' for i in range(count)])
+    screen.activities.GetSelection = Mock(return_value=2)
+    screen.status = Mock()
+    moved = []
+    for control in (screen.results_list, screen.feed_button):
+        control.SetFocus = lambda c=control: moved.append(c)
+    return moved
+
+
+def test_arrows_stay_on_the_liked_list_while_it_loads(screen):
+    moved = library_keys(screen, 0)
+    assert screen._search_key(key_event(wx.WXK_DOWN), screen.results_list) is True
+    assert moved == []
+    screen.status.assert_called_once_with('A lista ainda está carregando.')
+
+
+def test_up_from_the_way_back_reaches_the_loading_liked_list(screen):
+    moved = library_keys(screen, 0)
+    screen._search_key(key_event(wx.WXK_UP), screen.feed_button)
+    assert moved == [screen.results_list]
+
+
+def test_arrows_walk_the_liked_list_and_leave_only_at_its_end(screen):
+    moved = library_keys(screen, 3)
+    screen.results_list.SetSelection(0)
+    assert screen._search_key(key_event(wx.WXK_DOWN), screen.results_list) is False
+    assert screen._search_key(key_event(wx.WXK_UP), screen.results_list) is True  # nothing above it
+    assert moved == []

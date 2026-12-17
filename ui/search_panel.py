@@ -43,6 +43,9 @@ def search_done_message(total, added=None):
 
 
 LIST_NAMES = {'liked': 'Vídeos curtidos', 'favorites': 'Vídeos favoritos'}
+SEARCH_HINT = ('Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. '
+               'No vídeo, Esc volta à lista; na lista, Esc volta ao feed.')
+LIBRARY_HINT = 'Use as setas para escolher e Enter para abrir. No vídeo, Esc volta à lista; na lista, Esc volta ao feed.'
 
 
 class SearchPanelMixin:
@@ -51,6 +54,40 @@ class SearchPanelMixin:
         name = LIST_NAMES.get(kind, 'Resultados da pesquisa')
         if self.results_list.GetName() != name:
             self.results_list.SetName(name)
+        self._set_list_screen(kind)
+
+    def _set_list_screen(self, kind=None):
+        """Liked and saved videos get a screen of their own: a title, the list and the way back.
+
+        Searching has nothing to do there, so the search field and its "load more"
+        button leave the screen and the Tab order with it.
+        """
+        library = kind in LIST_NAMES
+        heading = getattr(self, 'library_heading', None)
+        if heading is None:
+            return
+        changed = heading.IsShown() != library
+        if library and heading.GetLabel() != LIST_NAMES[kind]:
+            heading.SetLabel(LIST_NAMES[kind])
+            changed = True
+        if not changed:
+            return
+        heading.Show(library)
+        for control in (self.search_title, self.query_field, self.load_more_button):
+            control.Show(not library)
+        self.search_hint.SetLabel(LIBRARY_HINT if library else SEARCH_HINT)
+        self.search_progress_label.SetLabel('Carregando a lista...' if library else 'Pesquisa em andamento...')
+        self.search_progress_label.SetName('Carregando a lista' if library else 'Pesquisa em andamento')
+        self.results_list.GetParent().Layout()
+
+    def _showing_library(self):
+        heading = getattr(self, 'library_heading', None)
+        return heading is not None and heading.IsShown()
+
+    def _focus_query(self):
+        """The search field, brought back first if the screen was showing a library."""
+        self._set_list_screen(None)
+        self.query_field.SetFocus()
 
     def _await_library(self, name, kind):
         """Put the focus on the list that is about to be filled."""
@@ -208,6 +245,10 @@ class SearchPanelMixin:
         if focused not in controls:
             return False
         offset = -1 if key == wx.WXK_UP else 1
+        if self._showing_library() and focused is self.results_list and not self.results_list.GetCount():
+            # The liked or saved list is the whole screen: while it fills, the arrows stay on it.
+            self.status('A lista ainda está carregando.')
+            return True
         if focused is self.results_list:
             # The list keeps the arrows until its edge, and then lets them out.
             edge = 0 if offset < 0 else self.results_list.GetCount() - 1
@@ -215,8 +256,9 @@ class SearchPanelMixin:
                 return False
         index = controls.index(focused) + offset
         if 0 <= index < len(controls):
-            if controls[index] is self.results_list and not self.results_list.GetCount():
-                # An empty list has nothing to read; go past it.
+            if (controls[index] is self.results_list and not self.results_list.GetCount()
+                    and not self._showing_library()):
+                # An empty search list has nothing to read; go past it.
                 index += offset
             controls[index].SetFocus()
         return True
