@@ -799,3 +799,27 @@ def test_a_guess_keeps_the_page_active_until_it_answers():
     with patch('ui.background_library.BackgroundLibrary'), patch('ui.app_frame.wx.CallAfter'):
         MainFrame._start_library_worker(frame, 'TikTok', 'liked', ANA, silence=False)
     frame.clients['TikTok'].set_active.assert_not_called()
+
+
+def test_a_video_opened_from_a_tab_list_starts_at_the_description_not_the_tabs():
+    frame = mock_frame()
+    frame._results = (SearchResult(**make_results(1)[0]),)
+    frame.results_list.GetSelection.return_value = 0
+    frame._live_chat_open = False
+    frame.player_focus_target = frame.player_tabs
+    MainFrame.open_result(frame)
+    assert frame.player_focus_target is frame.description_link
+    frame.focus_controls.assert_called_once_with()
+
+
+@pytest.mark.parametrize('kind, loading, message', [
+    (None, False, 'Selecione um resultado da pesquisa.'),
+    ('liked', True, 'A lista ainda está carregando.'),
+    ('liked', False, 'A lista está vazia.'),
+])
+def test_enter_on_an_empty_list_says_why_nothing_opens(kind, loading, message):
+    frame = mock_frame()
+    frame._results, frame._list_kind, frame._search_loading = (), kind, loading
+    frame.results_list.GetSelection.return_value = -1
+    MainFrame.open_result(frame)
+    frame.status.assert_called_once_with(message)

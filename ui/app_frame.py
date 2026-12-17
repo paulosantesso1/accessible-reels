@@ -2635,7 +2635,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def open_result(self, event=None):
         index = self.results_list.GetSelection()
         if not 0 <= index < len(self._results):
-            self.status('Selecione um resultado da pesquisa.')
+            if getattr(self, '_list_kind', None) is None:
+                self.status('Selecione um resultado da pesquisa.')
+            elif getattr(self, '_search_loading', False) is True:
+                self.status('A lista ainda está carregando.')
+            else:
+                self.status('A lista está vazia.')
             return
         if self.clients[self._active_name].pending:
             self.status('Aguarde o comando anterior.')
@@ -2650,6 +2655,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.clients[name].open_video(self._results[index].url,
                                       lambda: self.dispatch('play') if name == self._active_name else None)
         self._reset_player_video(name)
+        if getattr(self, 'player_focus_target', None) is getattr(self, 'player_tabs', None):
+            # The video opens below the tabs: the Player starts at its description, not above it.
+            self.player_focus_target = self.description_link
         self.focus_controls()
         self.status(f'Abrindo vídeo. Esc volta à lista; {self._feed_shortcut()} volta ao feed.')
 
