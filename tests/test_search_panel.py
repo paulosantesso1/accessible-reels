@@ -463,3 +463,19 @@ def test_arrows_walk_a_tab_list_and_leave_only_at_its_edges(screen):
     assert screen._search_key(key_event(wx.WXK_DOWN), screen.results_list) is False
     assert screen._search_key(key_event(wx.WXK_UP), screen.results_list) is False
     assert moved == []
+
+
+@pytest.mark.parametrize('where, moved, hint', [
+    ('tabs', False, 'Seta para baixo entra na lista. '),
+    ('list', True, ''),
+    ('nowhere', True, ''),
+    ('page', False, ''),  # F6 into the site meanwhile: the person stays there
+])
+def test_a_list_that_arrives_takes_the_focus_only_where_it_was_awaited(screen, where, moved, hint):
+    page = wx.Panel(screen)
+    focused = {'tabs': screen.player_tabs, 'list': screen.results_list, 'nowhere': None, 'page': page}[where]
+    screen.panel = wx.Panel(screen)
+    with patch('ui.search_panel.wx.Window.FindFocus', return_value=focused), \
+            patch.object(screen.results_list, 'SetFocus') as list_focus:
+        assert screen._take_focus_for_list() == hint
+    assert list_focus.called is moved

@@ -498,11 +498,55 @@ def test_the_tabs_name_the_feed_and_the_two_lists(host):
 
 def test_a_tab_runs_the_action_that_already_exists(host):
     host.open_library, host.home = Mock(), Mock()
+    host._reopen_library = Mock(return_value=False)
     host._open_player_tab(1)
     host._open_player_tab(2)
     host._open_player_tab(0)
     assert [call.args for call in host.open_library.call_args_list] == [('liked',), ('favorites',)]
-    host.home.assert_called_once_with()
+    host.home.assert_called_once_with(keep_focus=False)
+
+
+def test_a_list_this_session_already_has_comes_back_without_loading(host):
+    host.open_library = Mock()
+    host._reopen_library = Mock(return_value=True)
+    host._open_player_tab(1)
+    host._reopen_library.assert_called_once_with('liked')
+    host.open_library.assert_not_called()
+
+
+def test_a_tab_opens_only_once_the_person_stays_on_it(host):
+    from ui.player_panel import TAB_SETTLE_MS
+    host._active_name = 'TikTok'
+    event = Mock()
+    event.GetSelection.return_value, event.GetOldSelection.return_value = 1, 0
+    with patch('ui.player_panel.wx.CallLater') as later:
+        host._player_tab_changed(event)
+        first = later.return_value
+        event.GetSelection.return_value = 2
+        host._player_tab_changed(event)
+    first.Stop.assert_called_once_with()  # the tab passed through opens nothing
+    assert later.call_args.args == (TAB_SETTLE_MS, host._open_changed_tab, 2)
+
+
+@pytest.mark.parametrize('kind_index, page, list_kind, timer, opens', [
+    (1, 2, 'liked', False, False),       # its list is on screen: Enter goes into it
+    (1, 2, 'liked', True, True),         # still waiting to open: Enter opens it now
+    (2, 2, 'liked', False, True),        # another tab's list is shown: open this one
+    (0, 0, None, False, False),          # the feed is on screen: Enter goes into the Player
+])
+def test_enter_on_a_tab_goes_into_it_and_never_loads_it_again(host, kind_index, page, list_kind, timer, opens):
+    host.player_tabs.ChangeSelection(kind_index)
+    host.activities.GetSelection = Mock(return_value=page)
+    host._list_kind = list_kind
+    host._tab_timer = Mock() if timer else None
+    host._open_player_tab, host._player_move = Mock(), Mock()
+    host.results_list = Mock()
+    host._enter_player_tab()
+    assert host._open_player_tab.called is opens
+    if kind_index:
+        host.results_list.SetFocus.assert_called_once_with()
+    else:
+        host._player_move.assert_called_once_with(host.player_tabs, 1, wrap=False)
 
 
 @pytest.mark.parametrize('platform, start, key, message', [
@@ -650,3 +694,20 @@ def test_a_like_the_page_shows_names_the_button_without_a_click():
     # A read that says nothing keeps what was known.
     apply_player_result(data, 'position', {'position': 1})
     assert data['liked'] is False
+
+
+def test_the_feed_reached_on_the_tabs_leaves_the_focus_there_and_speaks_after_the_tab():
+    frame = Mock(_active_name='TikTok', platform_data={'TikTok': {'player_tab': 'liked'}},
+                 clients={'TikTok': Mock()})
+    frame._show_player_page.return_value = True
+    MainFrame.home(frame, keep_focus=True)
+    frame.focus_controls.assert_not_called()
+    frame._tab_news.assert_called_once_with('Voltando ao feed do TikTok...')
+    assert 'player_tab' not in frame.platform_data['TikTok']
+
+
+def test_news_from_the_tabs_waits_for_the_tab_name():
+    frame = Mock()
+    frame.player_tabs.HasFocus.return_value = True
+    MainFrame._tab_news(frame, 'Carregando...')
+    frame.status.assert_called_once_with('Carregando...', interrupt=False)

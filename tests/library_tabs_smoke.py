@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import wx
 
 from ui.app_frame import MainFrame
+from ui.player_panel import TAB_SETTLE_MS
 from ui.webview_client import WebViewClient
 
 
@@ -125,14 +126,18 @@ def main():
             arrow(VK_RIGHT, VK_RIGHT)
 
         def stopped_at_favorites():
-            assert worker_class.call_args.args[1] == 'favorites' and tabs.GetSelection() == 2
+            # Liked was only passed through; favorites, read to its end before, comes back as it was.
+            worker_class.assert_not_called()
+            assert tabs.GetSelection() == 2 and results.GetCount() == 2
             assert wx.Window.FindFocus() is tabs
+            key(wx.WXK_RETURN)
+            assert wx.Window.FindFocus() is results  # Enter goes into the list, loading nothing
+            worker_class.assert_not_called()
             frame._invoke_shortcut('select_instagram')
 
         def other_platform():
             assert on_screen(tabs, results, frame.description_link) == [True, False, True]
             assert tabs.GetSelection() == 0
-            # The list abandoned here never finished loading: closing must stop its indicator.
             wx.CallLater(1000, frame.Close)
 
         steps = [start, feed, liked_loading, favorites, feed_again, passing_through, stopped_at_favorites,
@@ -147,7 +152,8 @@ def main():
                 frame.Close()
                 return
             if steps:
-                wx.CallLater(400, run)
+                # Longer than a tab takes to open once the person stays on it.
+                wx.CallLater(TAB_SETTLE_MS + 400, run)
 
         frame.Show()
         wx.CallLater(500, run)

@@ -22,6 +22,7 @@ def mock_frame():
     frame._active_name = 'TikTok'
     frame.clients = {'TikTok': Mock(pending=None)}
     frame.platform_data = {'TikTok': {}}
+    frame._tab_news.side_effect = lambda message: frame.status(message)
     return frame
 
 
@@ -196,6 +197,7 @@ def use_list_helpers(frame, page=2):
     for name in ('_list_on_screen', '_list_news', '_give_up_unopened_list'):
         setattr(frame, name, (lambda method: lambda *args: method(frame, *args))(getattr(MainFrame, name)))
     frame._enter_list.side_effect = lambda: frame.results_list.SetFocus() or True
+    frame._take_focus_for_list.side_effect = lambda: frame.results_list.SetFocus() or ''
 
 
 def library_frame(active=True):
@@ -266,7 +268,7 @@ def test_small_list_opens_complete_without_waiting():
 
 def test_a_list_loaded_from_the_tabs_leaves_the_focus_there_and_says_how_to_enter_it():
     frame, worker = library_frame()
-    frame._enter_list.side_effect = lambda: False
+    frame._take_focus_for_list.side_effect = lambda: 'Seta para baixo entra na lista. '
     update(frame, worker, 12)
     frame.results_list.SetFocus.assert_not_called()
     assert 'Seta para baixo entra na lista' in frame.status.call_args.args[0]
@@ -823,3 +825,54 @@ def test_enter_on_an_empty_list_says_why_nothing_opens(kind, loading, message):
     frame.results_list.GetSelection.return_value = -1
     MainFrame.open_result(frame)
     frame.status.assert_called_once_with(message)
+
+
+def reopen_frame(**data):
+    frame = mock_frame()
+    frame.clients['TikTok'].ready = True
+    frame.platform_data['TikTok'].update(data)
+    frame._live_chat_open = False
+    frame.player_tabs.HasFocus.return_value = True
+    return frame
+
+
+def test_a_tab_shows_again_a_list_read_to_its_end_where_the_person_left_it():
+    liked = tuple(SearchResult(**item) for item in make_results(3))
+    frame = reopen_frame(library_lists={'liked': liked}, library_positions={'liked': 2})
+    assert MainFrame._reopen_library(frame, 'liked') is True
+    data = frame.platform_data['TikTok']
+    assert data['results'] == liked and data['result_index'] == 2 and data['player_tab'] == 'liked'
+    frame._cancel_library.assert_called_once_with()
+    frame.clients['TikTok'].set_active.assert_called_once_with(False)
+    frame._show_list_screen.assert_called_once_with('liked')
+    frame._tab_news.assert_called_once_with('3 vídeos curtidos. Seta para baixo entra na lista.')
+
+
+def test_the_list_still_being_read_comes_back_without_starting_over():
+    liked = tuple(SearchResult(**item) for item in make_results(2))
+    frame = reopen_frame(library='liked', results=liked)
+    assert MainFrame._reopen_library(frame, 'liked') is True
+    frame._cancel_library.assert_not_called()
+
+
+def test_a_list_never_read_to_its_end_loads_again():
+    frame = reopen_frame()
+    assert MainFrame._reopen_library(frame, 'favorites') is False
+    frame._show_list_screen.assert_not_called()
+
+
+def test_a_finished_list_is_kept_and_a_confirmed_like_drops_it():
+    frame, worker = library_frame()
+    update(frame, worker, 12, finished=True)
+    assert len(frame.platform_data['TikTok']['library_lists']['liked']) == 12
+    MainFrame._result(frame, 'TikTok', 'toggle_like', None, {'ok': True, 'liked': True})
+    assert 'library_lists' not in frame.platform_data['TikTok']
+
+
+def test_choosing_a_video_remembers_where_the_person_is_in_that_list():
+    frame = mock_frame()
+    frame.platform_data['TikTok']['library'] = 'favorites'
+    frame._results = ()
+    frame.results_list.GetSelection.return_value = 4
+    MainFrame._result_selected(frame, None)
+    assert frame.platform_data['TikTok']['library_positions'] == {'favorites': 4}

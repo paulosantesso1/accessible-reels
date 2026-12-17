@@ -50,6 +50,9 @@ SLIDER_KEYS = {
 # The tabs at the top of the Player: what the platform is showing. The kinds are
 # the ones open_library knows; None is the feed.
 PLAYER_TABS = (('Feed inicial', None), ('Vídeos curtidos', 'liked'), ('Vídeos favoritos', 'favorites'))
+# A tab opens once the person stays on it this long: the screen reader has said its
+# name, and a tab only passed through on the way to another loads nothing.
+TAB_SETTLE_MS = 500
 PLAYER_TAB_SUPPORT = {'TikTok': frozenset({'liked', 'favorites'}), 'YouTube': frozenset({'liked'})}
 PLAYER_TAB_NAMES = {'TikTok': 'TikTok', 'Instagram': 'Instagram', 'YouTube': 'YouTube Shorts', 'Kwai': 'Kwai'}
 
@@ -336,7 +339,7 @@ class PlayerPanelMixin:
         elif action == 'actions_menu':
             self._open_actions_menu()
         elif action == 'tabs':
-            self._open_player_tab(self.player_tabs.GetSelection())
+            self._enter_player_tab()
         elif action == 'search':
             self._invoke_shortcut(action)
             # The shortcut stays silent as it always was; the button says what to do next.
@@ -690,11 +693,19 @@ class PlayerPanelMixin:
             self.player_tabs.ChangeSelection(max(event.GetOldSelection(), 0))
             self.status(refusal)
             return
-        # After the control finished changing: opening a tab redraws this one.
-        wx.CallAfter(self._open_changed_tab, event.GetSelection())
+        self._stop_tab_timer()
+        # Also after the control finished changing: opening a tab redraws this one.
+        self._tab_timer = wx.CallLater(TAB_SETTLE_MS, self._open_changed_tab, event.GetSelection())
+
+    def _stop_tab_timer(self):
+        timer, self._tab_timer = getattr(self, '_tab_timer', None), None
+        if timer is not None:
+            timer.Stop()
+        return timer is not None
 
     def _open_changed_tab(self, index):
         """Open the tab the person stopped at; one only passed through is skipped."""
+        self._tab_timer = None
         if not self._closing_app and self.player_tabs.GetSelection() == index:
             self._open_player_tab(index)
 
@@ -702,9 +713,22 @@ class PlayerPanelMixin:
         """Run the action that already exists for the tab: the feed or one of the lists."""
         kind = PLAYER_TABS[index][1]
         if kind is None:
-            self.home()
-        else:
+            self.home(keep_focus=self.player_tabs.HasFocus())
+        elif not self._reopen_library(kind):
             self.open_library(kind)
+
+    def _enter_player_tab(self):
+        """Enter on a tab goes into what it shows, as Down does; it never loads it again."""
+        index = self.player_tabs.GetSelection()
+        kind = PLAYER_TABS[index][1]
+        page = self.activities.GetSelection()
+        shown = page == 0 if kind is None else page == 2 and getattr(self, '_list_kind', None) == kind
+        if self._stop_tab_timer() or not shown:
+            self._open_player_tab(index)
+        if kind is not None and self.activities.GetSelection() == 2:
+            self.results_list.SetFocus()
+        elif kind is None and self.activities.GetSelection() == 0:
+            self._player_move(self.player_tabs, 1, wrap=False)
 
     def _reset_player_video(self, name):
         """Forget what was confirmed about a video that is being replaced."""

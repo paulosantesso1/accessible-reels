@@ -532,7 +532,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                                           lambda: self.dispatch('own_profile', kind))
         if ready is None:
             return
-        self.status(f'Carregando seus vídeos {LIBRARY_NAMES[kind]} do TikTok...')
+        self._tab_news(f'Carregando seus vídeos {LIBRARY_NAMES[kind]} do TikTok...')
         if not ready:
             self._read_known_profile(kind)
         elif not self.clients['TikTok'].read_own_profile(lambda url: self._own_profile_read(kind, url)):
@@ -614,9 +614,40 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if self._show_library_screen('YouTube', kind, YOUTUBE_LIKED_URL) is None:
             return
-        self.status('Carregando os Shorts que você curtiu no YouTube...')
+        self._tab_news('Carregando os Shorts que você curtiu no YouTube...')
         # The address is always the same, so nothing has to be read from the page first.
         self._start_library_worker('YouTube', kind, YOUTUBE_LIKED_URL)
+
+    def _reopen_library(self, kind):
+        """Show again a list this session already has, where the person left it. True when shown.
+
+        The tab's list being read, or one read to its end and unchanged since,
+        comes back without loading; the shortcut still loads it anew.
+        """
+        name = self._active_name
+        data = self.platform_data.get(name, {})
+        client = self.clients.get(name)
+        current = data.get('library') == kind and data.get('results')
+        results = data.get('results') if current else data.get('library_lists', {}).get(kind)
+        if not results or client is None or not client.ready or client.pending:
+            return False
+        if getattr(self, '_live_chat_open', False) is True:
+            self._close_live_chat(notify=False)
+        if not current:
+            self._cancel_library()
+            self._set_search_loading(False)
+            data.update(library=kind, results=results,
+                        result_index=data.get('library_positions', {}).get(kind, 0))
+        for key in ('search_url', 'opening_profile', 'library_unconfirmed'):
+            data.pop(key, None)
+        data.update(player_tab=kind, is_list_mode=False)
+        # The video on screen stops, as when the list is opened.
+        client.set_active(False)
+        self._restore_fields()
+        self._show_list_screen(kind)
+        hint = 'Seta para baixo entra na lista.' if self.player_tabs.HasFocus() else 'Enter abre um vídeo.'
+        self._tab_news(f'{len(results)} vídeos {LIBRARY_NAMES[kind]}. {hint}')
+        return True
 
     def _reset_library_state(self, name):
         data = self.platform_data[name]
@@ -689,6 +720,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         if finished:
             self._library_worker = None
+            # Read to its end: the tab shows it again as it is, until a like or save changes it.
+            data.setdefault('library_lists', {})[kind] = results
         data['library'] = kind
         grown = len(results) > len(data.get('results', ()))
         if first or grown:
@@ -703,7 +736,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self._set_search_loading(False)
             self.clients[name].set_active(False)
             self._show_list_screen(kind)
-            hint = '' if self._enter_list() else 'Seta para baixo entra na lista. '
+            hint = self._take_focus_for_list()
             if results:
                 play_sound('lista')
             if not results:
@@ -1677,19 +1710,24 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _result_selected(self, event):
         play_sound('navegar')
         index = self.results_list.GetSelection()
-        self.platform_data[self._active_name]['result_index'] = index
+        data = self.platform_data[self._active_name]
+        data['result_index'] = index
+        if data.get('library'):
+            # Kept per list, so a tab shown again opens where the person was.
+            data.setdefault('library_positions', {})[data['library']] = index
         if getattr(self, '_results', None) and 0 <= index < len(self._results):
             item = self._results[index]
             self.status(f"{item.author}: {item.description}")
 
-    def status(self, message):
+    def status(self, message, interrupt=True):
+        """Show and speak a message; without interrupt, after what the reader is saying."""
         if self._closing_app:
             return
         message = str(message)[:3000]
         self.SetStatusText(message)
         self.status_field.SetLabel(message[:240])
         self.status_field.Wrap(max(400, self.panel.GetClientSize().width - 20))
-        if not speak_with_accessible_output(message) and not speak_with_nvda(message):
+        if not speak_with_accessible_output(message, interrupt) and not speak_with_nvda(message):
             raise_uia_notification(self.status_field, message)
         self.panel.Layout()
 
@@ -1873,7 +1911,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if not self.clients[platform].after_load:
             self.dispatch('refresh_info')
 
-    def home(self, event=None):
+    def _tab_news(self, message):
+        """Said after the name of the tab just reached, not over it."""
+        self.status(message, interrupt=not self.player_tabs.HasFocus())
+
+    def home(self, event=None, keep_focus=False):
+        """Back to the feed; from the tabs, the focus stays on them."""
         if not self.current():
             self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
         else:
@@ -1885,6 +1928,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.clients[self._active_name].set_active(True)
             self.clients[self._active_name].navigate(PLATFORM_URLS[self._active_name])
             self._reset_player_video(self._active_name)
+            if keep_focus and self._show_player_page():
+                self._tab_news('Voltando ao feed do ' + self._active_name + '...')
+                return
             self.focus_controls()
             self.status('Voltando ao feed do ' + self._active_name + '...')
 
@@ -2275,6 +2321,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             return
         logger.info('Command completed: platform=%s action=%s', name, action)
         data = self.platform_data[name]
+        if action in ('toggle_like', 'toggle_favorite'):
+            data.pop('library_lists', None)
         for field in ('author', 'description', 'link', 'comments', 'profile_url'):
             if field in result:
                 data[field] = result[field]
@@ -2298,6 +2346,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 if guess:
                     logger.info('Library: the remembered profile changed; reading again')
                     # Nothing of the other account may stay on screen to be opened.
+                    data.pop('library_lists', None)
                     self._reset_library_state('TikTok')
                 self._start_library_worker('TikTok', argument, result['profile_url'])
             else:
@@ -2676,6 +2725,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             context['worker'].close()
         # Closing while a list loads: the indicator must not outlive the window.
         self._search_progress_timer.Stop()
+        self._stop_tab_timer()
         self._cancel_library()
         self._release_hotkey()
         if getattr(self, '_link_server', None):

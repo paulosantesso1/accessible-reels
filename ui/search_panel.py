@@ -105,6 +105,19 @@ class SearchPanelMixin:
         self.results_list.SetFocus()
         return True
 
+    def _take_focus_for_list(self):
+        """The list that just opened takes the focus only from where it was awaited.
+
+        From the tabs it stays there; anywhere else the person went meanwhile,
+        such as the page (F6), it stays too. Returns the hint to add to the news.
+        """
+        focused = wx.Window.FindFocus()
+        if focused is self.player_tabs:
+            return 'Seta para baixo entra na lista. '
+        if focused is None or focused is self.results_list or focused is self.panel:
+            self.results_list.SetFocus()
+        return ''
+
     def _await_library(self, kind):
         """Name the list that is about to be filled and, if asked for directly, go to it."""
         self._name_results(kind)

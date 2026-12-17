@@ -247,9 +247,23 @@ favoritos. A lista não fica dentro da Pesquisa: não tem campo, "Carregar mais
 resultados" nem "Voltar ao feed" (a guia Feed inicial e Esc fazem isso). A
 Pesquisa é outra tela, sem guias, e não mostra os vídeos de uma guia.
 
-Trocar de guia com as setas deixa o foco nas guias. Seta para baixo ou Tab entra na
-lista, e seta para cima no primeiro vídeo volta às guias. Pelo atalho, o foco vai
-direto para a lista, a não ser que já esteja nas guias.
+Trocar de guia com as setas deixa o foco nas guias. Seta para baixo, Tab ou Enter
+entra na lista, e seta para cima no primeiro vídeo volta às guias. Pelo atalho, o
+foco vai direto para a lista, a não ser que já esteja nas guias.
+
+Uma guia só abre quando a pessoa para nela por meio segundo: a que é só atravessada
+a caminho de outra não carrega nada. O que se fala ao abrir ("Carregando...",
+"Voltando ao feed...") entra depois do nome da guia, sem cortá-lo, e voltar ao feed
+pelas guias não tira o foco delas.
+
+Enter numa guia nunca recarrega: entra no que ela mostra. Uma lista lida até o fim
+nesta sessão volta como estava, no vídeo onde a pessoa parou, quando a guia é
+escolhida de novo; uma curtida ou um favorito confirmado depois disso faz a lista
+carregar de novo na próxima vez, e o atalho sempre carrega de novo.
+
+Quando a lista chega, o foco só vai para ela se estava esperando por ela (na
+lista vazia ou em lugar nenhum). Nas guias ele fica, e quem foi para a página
+(F6) enquanto a lista carregava continua lá.
 
 ### Atalho no nome do botão
 
