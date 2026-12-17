@@ -22,7 +22,7 @@ ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description'
            'refresh_info', 'volume_up', 'volume_down', 'speed_up', 'speed_down', 'toggle_mute', 'comments',
            'close_comments', 'toggle_like', 'toggle_favorite', 'toggle_follow', 'not_interested',
            'profile_follow', 'collect_search_results', 'download_link', 'diagnostics', 'own_profile', 'library_step', 'search_step',
-           'post_comment', 'toggle_live_chat', 'read_live_chat'}
+           'post_comment', 'toggle_live_chat', 'read_live_chat', 'open_video'}
 # Clicks and key presses a page may ask for in one command. Replying opens the
 # comments, may expand two threads, then presses Responder, the field, Publicar
 # and the close button.
@@ -107,7 +107,7 @@ QUIET_START = """try {
     sessionStorage.setItem('accessible-reels-quiet', '1');
 } catch (_) {}"""
 # Asking for playback or for another video ends the silence of a listing page.
-PLAYBACK_ACTIONS = {'play', 'toggle', 'next', 'previous'}
+PLAYBACK_ACTIONS = {'play', 'toggle', 'next', 'previous', 'open_video'}
 
 
 def scripts_for(platform):
@@ -422,6 +422,40 @@ class WebViewClient:
         self._unavailable_recovered = False
         self._stop_abort_watch()
         self.view.LoadURL(url)
+
+    def open_video(self, url, after_load=None):
+        """Open a TikTok video inside the page already loaded, loading its address only if that fails.
+
+        TikTok refuses a run of /video/ documents loaded in a row for tens of
+        seconds; its own router fetches only the video's data and is not refused.
+        """
+        current = self.view.GetCurrentURL() if self.alive else ''
+        if (self.platform != 'TikTok' or not self.alive or not self.ready or not self.active
+                or self.pending or not belongs_to_platform(current, 'TikTok')):
+            self.navigate(url, after_load)
+            return
+        generation = self.generation
+        self.target_url = url
+
+        def opened(result):
+            if not self.alive:
+                return
+            if self.generation != generation:
+                # A new document replaced the page meanwhile. When it is still this
+                # video's, the usual step after its load starts it.
+                if self.target_url == url and after_load and not self.after_load:
+                    self.after_load = after_load
+                return
+            if isinstance(result, dict) and result.get('ok') and result.get('opened'):
+                logger.info('Video opened inside the page: platform=%s', self.platform)
+                if after_load:
+                    after_load()
+                return
+            logger.info('Video not drawn inside the page; loading its address: platform=%s error=%s',
+                        self.platform, isinstance(result, dict) and bool(result.get('error')))
+            self.navigate(url, after_load)
+
+        self.execute('open_video', url, opened)
 
     def set_active(self, active):
         self.active = active

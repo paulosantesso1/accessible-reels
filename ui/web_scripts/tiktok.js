@@ -1814,7 +1814,41 @@
     return snapshot();
   }
 
+  // How long TikTok may take to draw a video opened inside the page before the
+  // app gives up and loads its address instead.
+  const OPEN_VIDEO_WAIT_MS = 6000;
+
+  // Opens a video the way TikTok's own links do: the page stays, its router draws
+  // the video and fetches only that video's data. Loading /@user/video/ID as a new
+  // document is what TikTok refuses after a burst of videos opened in a row.
+  // Answers {opened: false} when the router did not draw it; the app then loads
+  // the address as before.
+  async function openVideo(argument) {
+    let target;
+    try { target = new URL(String(argument || ""), location.href); } catch (_error) { target = null; }
+    const match = target && target.hostname === "www.tiktok.com" &&
+      target.pathname.match(/^\/@[^/]+\/video\/(\d{5,22})\/?$/);
+    if (!match) throw new Error("Endereço de vídeo inválido.");
+    // A login or error page has no router able to draw the video.
+    if (/\/login/.test(location.pathname) || !window.__reactRouterVersion) return {opened: false};
+    const id = match[1];
+    const shown = () => {
+      const video = activeVideo();
+      const wrapper = video?.closest("[id^='xgwrapper-']");
+      return Boolean(wrapper && wrapper.id.endsWith(`-${id}`) && (video.currentSrc || video.getAttribute("src")));
+    };
+    if (location.pathname.replace(/\/$/, "") !== target.pathname.replace(/\/$/, "")) {
+      history.pushState({}, "", target.pathname);
+      // The router reads the address again on popstate, as after "back".
+      window.dispatchEvent(new PopStateEvent("popstate", {state: {}}));
+    }
+    const deadline = Date.now() + OPEN_VIDEO_WAIT_MS;
+    while (!shown() && Date.now() < deadline) await sleep(150);
+    return {opened: shown()};
+  }
+
   async function execute(action, argument) {
+    if (action === "open_video") return openVideo(argument);
     if (action === "own_profile") return ownProfile();
     if (action === "library_step") return libraryStep(argument);
     if (action === "search_step") {

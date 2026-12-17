@@ -2599,8 +2599,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.platform_data[name]['is_list_mode'] = True
         self.platform_data[name]['refresh_after_play'] = True
         self.clients[name].set_active(True)
-        self.clients[name].navigate(self._results[index].url,
-                                    lambda: self.dispatch('play') if name == self._active_name else None)
+        self.clients[name].open_video(self._results[index].url,
+                                      lambda: self.dispatch('play') if name == self._active_name else None)
         self._reset_player_video(name)
         self.focus_controls()
         self.status(f'Abrindo vídeo. Esc volta aos resultados; {self._feed_shortcut()} volta ao feed.')
