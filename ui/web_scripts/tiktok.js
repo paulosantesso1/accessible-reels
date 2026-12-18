@@ -1457,13 +1457,36 @@
     if (/^(adicionar coment[aá]rio|add a? comment)\b/i.test(raw)) return "";
     return author && body ? `${author}: ${body}` : (body || author || raw);
   }
+  // The comments of December 2026 mark neither the date nor the like count: the
+  // date is the first text of the line that holds Responder ("12-9", "1 sem.
+  // atrás"), and the count sits in the comment's own like control, which TikTok
+  // names "Curtir vídeo". The older data-e2e markers are still read first.
+  function commentTime(item) {
+    const marked = normalizedText(item.querySelector("[data-e2e^='comment-time']")?.innerText);
+    if (marked) return marked;
+    const line = item.querySelector("[class*='CommentSubContentWrapper']");
+    const first = line && [...line.children].find(child => child.tagName === "SPAN");
+    return normalizedText(first?.innerText);
+  }
+  function commentLikes(item) {
+    const marked = normalizedText(item.querySelector("[data-e2e*='comment-like-count']")?.innerText);
+    if (marked) return marked;
+    const control = item.querySelector("[class*='DivLikeContainer']");
+    const count = normalizedText(control?.querySelector("span")?.innerText);
+    return /^\d[\d.,]*\s*(?:mil|mi|bi|k|m|b)?$/i.test(count) ? count : "";
+  }
+  // Replies of December 2026 sit beside the comment, in its reply container,
+  // instead of inside it.
+  function isReplyItem(item, all) {
+    return all.some(other => other !== item && other.contains(item)) ||
+      Boolean(item.parentElement?.closest("[class*='ReplyContainer']"));
+  }
   function commentRows() {
     const all = commentElements();
     return all.map(item => {
       let text = commentText(item);
       if (!text || /^(adicionar coment[aá]rio|add a? comment)\b/i.test(text.trim())) return null;
-      const isReply = all.some(other => other !== item && other.contains(item));
-      if (isReply && !text.startsWith('↳') && !text.startsWith('[Resposta]')) {
+      if (isReplyItem(item, all) && !text.startsWith('↳') && !text.startsWith('[Resposta]')) {
         text = "[Resposta] " + text;
       }
       // Ids never repeat, so a list built earlier can not point at another comment.
@@ -1475,12 +1498,34 @@
       const row = {id, text};
       // When and how liked, as shown beside the comment. The app only compares
       // them to order the list, and leaves out what the page did not show.
-      const time = normalizedText(item.querySelector("[data-e2e^='comment-time']")?.innerText);
-      const likes = normalizedText(item.querySelector("[data-e2e*='comment-like-count']")?.innerText);
+      const time = commentTime(item);
+      const likes = commentLikes(item);
       if (time) row.time = time;
       if (likes) row.likes = likes;
       return row;
     }).filter(Boolean);
+  }
+  // Adds one pass of rows, read in the page's order, to the ones kept so far. A
+  // row seen for the first time goes right after the row before it on the page,
+  // so replies opened later stay under the comment they answer, not at the end.
+  function mergeCommentRows(kept, rows) {
+    const known = new Set(kept.map(row => row.id));
+    let previous = null;
+    rows.forEach((row, index) => {
+      const at = kept.findIndex(item => item.id === row.id);
+      if (at !== -1) {
+        kept[at] = row;
+      } else if (previous !== null) {
+        kept.splice(kept.findIndex(item => item.id === previous) + 1, 0, row);
+      } else {
+        // Nothing before it on the page is kept: it goes before the next kept row.
+        const next = rows.slice(index + 1).find(item => known.has(item.id));
+        const before = next ? kept.findIndex(item => item.id === next.id) : -1;
+        kept.splice(before === -1 ? kept.length : before, 0, row);
+      }
+      previous = row.id;
+    });
+    return kept;
   }
   function commentScrollContainer() {
     const list = document.querySelector(COMMENT_LIST);
@@ -1508,7 +1553,7 @@
     )]));
     return [...controls].filter(control => visible(control) && (
       control.matches("[data-e2e*='view-more' i], [class*='DivMoreButton']") ||
-      /^(ver|view|mostrar|show|carregar|load)\b.*(mais|more|respost|repl)/i.test(controlName(control))
+      /^(ver|visualizar|view|mostrar|show|carregar|load)\b.*(mais|more|respost|repl)/i.test(controlName(control))
     ));
   }
   // Logged when Responder is not found: the shape of the comment, never its text or author.
@@ -2151,11 +2196,8 @@
       await openComments(video);
       try {
         const container = commentScrollContainer();
-        const accumulated = new Map();
-        for (const item of commentRows()) {
-          accumulated.set(item.id, item);
-        }
-        let lastCount = accumulated.size;
+        const accumulated = mergeCommentRows([], commentRows());
+        let lastCount = accumulated.length;
         let staleCount = 0;
         let expansionsLeft = MAX_EXPANSIONS;
         const expanded = new WeakSet();
@@ -2183,17 +2225,15 @@
             try { await trustedClick(button); } catch (_) {}
           }
           await sleep(500);
-          for (const item of commentRows()) {
-            accumulated.set(item.id, item);
-          }
-          if (accumulated.size > lastCount) {
-            lastCount = accumulated.size;
+          mergeCommentRows(accumulated, commentRows());
+          if (accumulated.length > lastCount) {
+            lastCount = accumulated.length;
             staleCount = 0;
           } else {
             staleCount++;
           }
         }
-        return {comments: Array.from(accumulated.values())};
+        return {comments: accumulated};
       } finally {
         // Best-effort: a failed close must not discard comments already
         // read successfully above by replacing the return with this error.

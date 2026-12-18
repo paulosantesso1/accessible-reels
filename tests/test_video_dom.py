@@ -1395,6 +1395,86 @@ def test_tiktok_comments_carry_the_time_and_likes_the_page_shows(page):
     assert 'likes' not in comments[1]
 
 
+def tiktok_december_comment(author, text, time, likes, level=1):
+    """A comment as TikTok draws it in December 2026: no data-e2e on the date or the likes."""
+    return f'''
+      <div class="css-a-7937d88b--DivCommentItemWrapper evufktr0">
+        <div class="css-b-7937d88b--DivCommentContentWrapper">
+          <div class="css-c-7937d88b--DivCommentHeaderWrapper">
+            <div data-e2e="comment-username-{level}"><a href="/@{author}"><p class="TUXText">{author}</p></a></div>
+          </div>
+          <span data-e2e="comment-level-{level}"><span class="TUXText">{text}</span></span>
+          <div class="css-d-7937d88b--DivCommentSubContentSplitWrapper">
+            <div class="css-e-7937d88b--DivCommentSubContentWrapper">
+              <span class="TUXText">{time}</span>
+              <div><p data-e2e="comment-reply-{level}" role="button" aria-label="Responder">Responder</p></div>
+            </div>
+            <div class="css-f-7937d88b--DivLikeContainer" role="button" aria-label="Curtir vídeo {likes} curtidas"
+              aria-pressed="false"><svg width="10" height="10"></svg><span class="TUXText">{likes}</span></div>
+          </div>
+        </div>
+      </div>'''
+
+
+TIKTOK_DECEMBER_COMMENTS_PAGE = '''
+  <style>
+    video { display:block; width:400px; height:200px; }
+    [role=button], button { display:inline-block; min-width:40px; min-height:24px; }
+    #panel { display:none; }
+  </style>
+  <article><video id="active"></video>
+    <div role="button" data-e2e="comment-icon" aria-label="Comentários"
+      onclick="document.getElementById('panel').style.display='block'">Comentários</div></article>
+  <section id="panel">
+    <div class="css-g-7937d88b--DivCommentListContainer">
+      <div class="css-h-7937d88b--DivCommentObjectWrapper">''' + tiktok_december_comment(
+          'ana', 'Primeiro comentário', '12-9', '97.6K') + '''
+        <div class="css-i-7937d88b--DivReplyContainer" id="thread">
+          <button class="TUXButton" onclick="openThread(this)"><div class="TUXButton-content">
+            <div class="TUXButton-label">Visualizar 2 respostas</div></div></button>
+        </div>
+      </div>
+      <div class="css-h-7937d88b--DivCommentObjectWrapper">''' + tiktok_december_comment(
+          'bia', 'Segundo comentário', '1 sem. atrás', '1389') + '''
+        <div class="css-i-7937d88b--DivReplyContainer"></div>
+      </div>
+    </div>
+    <button aria-label="Fechar" onclick="document.getElementById('panel').style.display='none'">X</button>
+  </section>
+  <script>
+    function openThread(button) {
+      const replies = document.createElement('div');
+      replies.innerHTML = `''' + tiktok_december_comment('carla', 'Primeira resposta', '12-9', '73', level=2) + \
+    tiktok_december_comment('davi', 'Segunda resposta', '12-10', '13', level=2) + '''`;
+      button.replaceWith(...replies.children);
+    }
+  </script>'''
+
+
+def test_tiktok_december_comments_carry_the_time_and_likes_the_page_shows(page):
+    page.set_content(TIKTOK_DECEMBER_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    comments = page.evaluate("command('comments')")['comments']
+    by_text = {item['text']: item for item in comments}
+    assert (by_text['ana: Primeiro comentário']['time'], by_text['ana: Primeiro comentário']['likes']) == ('12-9', '97.6K')
+    assert (by_text['bia: Segundo comentário']['time'], by_text['bia: Segundo comentário']['likes']) == ('1 sem. atrás', '1389')
+
+
+def test_tiktok_december_replies_open_and_stay_under_their_comment(page):
+    # The replies sit beside the comment, in its reply container, and are opened
+    # by "Visualizar N respostas" after the comments were first read.
+    page.set_content(TIKTOK_DECEMBER_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    comments = page.evaluate("command('comments')")['comments']
+    assert [item['text'] for item in comments] == [
+        'ana: Primeiro comentário',
+        '[Resposta] carla: Primeira resposta',
+        '[Resposta] davi: Segunda resposta',
+        'bia: Segundo comentário',
+    ]
+    assert (comments[1]['time'], comments[1]['likes']) == ('12-9', '73')
+
+
 @pytest.mark.parametrize('index, author', [(0, 'ana'), (1, 'bia')])
 def test_tiktok_reply_uses_the_responder_of_the_chosen_comment(page, index, author):
     page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
