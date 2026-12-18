@@ -152,22 +152,6 @@ def test_showing_the_start_menu_focuses_the_list_without_touching_the_selection(
     frame.start_menu.SetSelection.assert_not_called()
 
 
-def test_open_selected_platform_on_the_start_menu_opens_the_highlighted_item():
-    frame = Mock()
-    with patch('ui.app_frame.wx.Window.FindFocus', return_value=frame.start_menu):
-        MainFrame._invoke_shortcut(frame, 'open_selected_platform')
-    frame._activate_start_menu_item.assert_called_once_with()
-    frame.open_network.assert_not_called()
-
-
-def test_open_selected_platform_elsewhere_keeps_todays_behaviour():
-    frame = Mock()
-    with patch('ui.app_frame.wx.Window.FindFocus', return_value=frame.details_field):
-        MainFrame._invoke_shortcut(frame, 'open_selected_platform')
-    frame.open_network.assert_called_once_with()
-    frame._activate_start_menu_item.assert_not_called()
-
-
 def test_escape_on_the_start_menu_does_not_jump_to_an_empty_player():
     frame = Mock(start_menu_page=4)
     frame.activities.GetSelection.return_value = 4

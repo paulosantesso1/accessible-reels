@@ -202,7 +202,9 @@ def test_f1_help_lists_focus_and_player_shortcuts():
     assert 'Alt+S — Sair' in help_text
     assert 'F6 — Alternar entre aplicativo e página' in help_text
     assert 'Alt+P — Reproduzir ou pausar' in help_text
-    assert 'Ctrl+1 — Selecionar TikTok' in help_text
+    assert 'Ctrl+1 — Abrir ou mostrar TikTok; de novo, recarrega o feed' in help_text
+    assert 'sem rede aberta, voltar ao menu inicial' in help_text
+    assert 'Ctrl+Enter' not in help_text
     assert 'Os atalhos de uma letra' not in help_text
 
 

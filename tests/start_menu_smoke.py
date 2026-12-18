@@ -87,16 +87,6 @@ def main():
             assert frame._active_name == 'Instagram'
             assert frame.activities.GetSelection() == 0
             assert frame.start_menu.GetString(1) == 'Instagram, aberto'
-            # Ctrl+Enter over an item opens that item, not the platform that is
-            # marked in the Plataforma menu (Instagram at this point).
-            frame._show_start_menu()
-            frame.start_menu.SetSelection(3)
-            wx.PostEvent(frame, wx.CommandEvent(wx.wxEVT_MENU, frame._accelerator_ids['open_selected_platform']))
-            wx.CallLater(400, check(opened_highlighted))
-
-        def opened_highlighted():
-            assert frame._active_name == 'Kwai'
-            assert frame.start_menu.GetString(3) == 'Kwai, aberto'
             frame.Close()
 
         frame.Show()
@@ -105,7 +95,7 @@ def main():
         app.MainLoop()
     if errors:
         raise SystemExit('Falhou: ' + '; '.join(errors))
-    print('Menu inicial: foco após o diálogo inicial, lista, Esc da pesquisa, Enter, Ctrl+Enter, foco no player e atalhos confirmados.')
+    print('Menu inicial: foco após o diálogo inicial, lista, Esc da pesquisa, Enter, foco no player e atalhos confirmados.')
 
 
 if __name__ == '__main__':

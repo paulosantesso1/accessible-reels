@@ -54,8 +54,6 @@ Cada bloco é implementado, testado e commitado antes do seguinte, nesta ordem.
 - Enter numa rede faz exatamente o que Ctrl+1 a Ctrl+4 fazem hoje: abre ou mostra
   a rede, e o painel esquerdo passa para o Player. O login continua sendo feito
   na página, com F6.
-- Com o foco na lista, o atalho de "abrir a plataforma selecionada" (Ctrl+Enter)
-  faz o mesmo que Enter no item destacado. Fora da lista, continua como hoje.
 - Os outros itens acionam as ações existentes: `open_link`, `open_settings`,
   `show_help`, `exit`.
 - Abaixo da lista há um texto curto e relível com a dica de F1 e F2. Ele não é
@@ -82,7 +80,6 @@ mantenedor. É a única fala de status aceita na abertura.
 - [ ] Ao abrir o aplicativo, o foco está na lista "Menu inicial", no primeiro item.
 - [ ] Nenhuma mensagem de status é falada na abertura, fora o aviso de
       atualização pendente.
-- [ ] Ctrl+Enter sobre um item do menu abre esse item.
 - [ ] Sem rede aberta, Esc na Pesquisa volta ao menu inicial e mantém o item.
 - [ ] Os oito itens aparecem na ordem acima.
 - [ ] Enter em cada rede produz o mesmo resultado que o atalho correspondente.

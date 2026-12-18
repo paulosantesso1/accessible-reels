@@ -219,7 +219,8 @@ def keyboard_help_text(shortcuts=None):
     lines.extend(f'{action_shortcut(item.action, shortcuts)} — {item.label}'
                  for item in SHORTCUT_DEFINITIONS)
     lines.extend(['F10 — Abrir a barra de menus',
-                  'Esc — Voltar ao player a partir de comentários ou pesquisa'])
+                  ('Esc — Voltar ao player a partir de comentários, pesquisa ou chat da live; '
+                   'num vídeo aberto de uma lista, voltar à lista; sem rede aberta, voltar ao menu inicial')])
     return '\n'.join(lines) + '\n'
 
 
@@ -1343,14 +1344,6 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if action == 'back_to_start_menu': self.back_to_start_menu(); return
         if action.startswith('select_'):
             self._open_platform({'select_tiktok': 'TikTok', 'select_instagram': 'Instagram', 'select_youtube': 'YouTube', 'select_kwai': 'Kwai'}[action]); return
-        if action == 'open_selected_platform':
-            # On the start menu the highlighted item is what the user means, not
-            # the platform last marked in the Plataforma menu.
-            if wx.Window.FindFocus() is getattr(self, 'start_menu', None):
-                self._activate_start_menu_item()
-            else:
-                self.open_network()
-            return
         if action == 'open_link': self.open_link(); return
         if action == 'download_video': self.start_video_download(); return
         if action == 'download_audio': self.start_audio_download(); return
@@ -1555,7 +1548,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
 
     def _refresh_session_controls(self):
         name = self.network.GetStringSelection()
-        self.platform_field.SetLabel(f'Plataforma ativa: {name}. Ctrl+1 abre TikTok; Ctrl+2 abre Instagram; Ctrl+3 abre YouTube; F10 menus.')
+        self.platform_field.SetLabel(f'Plataforma ativa: {name}. Ctrl+1 abre TikTok; Ctrl+2 abre Instagram; Ctrl+3 abre YouTube; Ctrl+4 abre Kwai; F10 menus.')
         self._refresh_start_menu()
 
     def _plain_shortcuts(self, event):
