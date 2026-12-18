@@ -194,7 +194,12 @@ viraram um menu nativo.
   "Seguir ou deixar de seguir". O estado vem do botão Seguir/Seguindo ao lado
   do autor, quando ele diz o estado em palavras, ou do perfil, depois de
   Alt+G ou de seguir pelo menu. O ícone sobre o avatar não diz o estado. O item
-  só existe no TikTok, onde o perfil confirma a mudança antes do anúncio.
+  só existe no TikTok, onde o perfil confirma a mudança antes do anúncio. Some
+  quando o vídeo não tem botão de seguir (autor já seguido no Para você, ou o
+  próprio vídeo). Se o TikTok recusar o clique, o aviso traz o motivo que ele deu.
+- Em dezembro de 2026 o TikTok desfazia em segundos o seguir feito pelo navegador
+  do computador (no aplicativo e no Chrome), mesmo respondendo que aceitou;
+  deixar de seguir ficava. O aplicativo então diz que o TikTok não confirmou.
 - Depois do clique em Seguir, o nome volta a "Seguir ou deixar de seguir" até o
   perfil confirmar. Se outro vídeo entrar enquanto o perfil é lido, o clique não
   acontece e o aplicativo pede para escolher Seguir de novo.

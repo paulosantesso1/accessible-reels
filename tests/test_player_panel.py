@@ -210,6 +210,11 @@ def test_the_follow_item_says_what_choosing_it_will_do(following, label):
     assert ('toggle_follow', label) in action_menu_items('TikTok', {'following': following})
 
 
+def test_a_video_without_a_follow_button_has_no_follow_item():
+    assert 'toggle_follow' not in dict(action_menu_items('TikTok', {'follow_button': False}))
+    assert 'toggle_follow' in dict(action_menu_items('TikTok', {'follow_button': True}))
+
+
 @pytest.mark.parametrize('platform', ['Instagram', 'YouTube', 'Kwai'])
 def test_following_is_offered_only_where_the_change_is_confirmed(platform):
     assert 'toggle_follow' not in dict(action_menu_items(platform, {}))

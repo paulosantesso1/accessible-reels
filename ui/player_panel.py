@@ -25,9 +25,9 @@ PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite', 'togg
                       'Instagram': frozenset({'toggle_follow'}), 'YouTube': frozenset({'toggle_follow'})}
 # What the page confirmed about the video on screen. It stops being true as soon
 # as another video takes its place; the volume belongs to the player and stays.
-VIDEO_STATE_KEYS = ('paused', 'liked', 'favorited', 'following', 'position', 'duration')
+VIDEO_STATE_KEYS = ('paused', 'liked', 'favorited', 'following', 'follow_button', 'position', 'duration')
 # States the page can tell without a command, for the names of the buttons and of the menu.
-READ_STATE_KEYS = ('liked', 'favorited', 'paused', 'following')
+READ_STATE_KEYS = ('liked', 'favorited', 'paused', 'following', 'follow_button')
 TOGGLE_LABELS = {
     'paused': {None: 'Pausar ou reproduzir', True: 'Reproduzir', False: 'Pausar'},
     'liked': {None: 'Curtir ou descurtir', True: 'Descurtir', False: 'Curtir'},
@@ -89,7 +89,10 @@ def action_menu_items(platform, data, live=False):
 
     In a live stream the chat comes first, so the menu opens on it.
     """
-    unsupported = PLAYER_UNSUPPORTED.get(platform, ())
+    unsupported = set(PLAYER_UNSUPPORTED.get(platform, ()))
+    if data.get('follow_button') is False:
+        # The page has no button to click: already followed, or the user's own video.
+        unsupported.add('toggle_follow')
     chat = list(LIVE_CHAT_ITEMS) if live else []
     return chat + [(action, toggle_label(label, data.get(label)) if label in TOGGLE_LABELS else label)
             for action, label in ACTION_MENU if action not in unsupported]

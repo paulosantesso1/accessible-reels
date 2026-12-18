@@ -100,6 +100,11 @@
       } catch (_error) {
       }
     }
+    try {
+      const shown = globalThis.__accessibleHasFollowButton?.();
+      if (typeof shown === 'boolean') state.follow_button = shown;
+    } catch (_error) {
+    }
     return state;
   };
   globalThis.__accessibleSetActive = active => {

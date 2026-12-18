@@ -2254,6 +2254,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         state = result.get('state')
         data = self.platform_data['TikTok']
         same_video = bool(context.get('link')) and context.get('link') == data.get('link')
+        logger.info('TikTok follow check: expected=%s profile=%s', context.get('expected_state'),
+                    state if result.get('ok') is True else None)
         if result.get('ok') is True and isinstance(state, bool) and same_video:
             # Confirmed by the author's profile: the Ações menu says what choosing it will do.
             data['following'] = state
@@ -2394,6 +2396,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if name == 'TikTok' and action == 'toggle_follow' and result.get('follow_click_sent'):
             # Clicked but not yet confirmed: the menu goes back to naming both choices.
             data.pop('following', None)
+            # Only whether TikTok answered the click: nothing about the account.
+            logger.info('TikTok follow answer seen: %s follow_status=%s', result.get('follow_commit') is True,
+                        result.get('follow_status') if isinstance(result.get('follow_status'), int) else None)
         if (name == 'TikTok' and action == 'toggle_follow'
                 and self._start_tiktok_follow_verification(action, result)):
             if not result.get('follow_continued'):

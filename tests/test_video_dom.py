@@ -1677,6 +1677,39 @@ def test_tiktok_feed_favorite_refused_by_the_server_is_not_reported_as_done(page
     assert result['error'] == 'O TikTok não confirmou a alteração na conta.'
 
 
+def install_feed_follow(page, answer):
+    page.set_content("""<article><video id="active" style="width:600px;height:400px"></video>
+      <a href="https://www.tiktok.com/@ana">@ana</a>
+      <button data-e2e="cinema-video-info-follow" style="width:80px;height:40px">Seguir</button></article>""")
+    page.evaluate("""answer => {
+      window.fetch = async () => new Response(JSON.stringify(answer), {headers: {'content-type': 'application/json'}});
+      // As on the feed: the button goes away as soon as it is clicked, whatever TikTok answers.
+      document.querySelector('button').onclick = event => {
+        event.currentTarget.remove();
+        fetch('https://www.tiktok.com/api/commit/follow/user/?action_type=1&user_id=1');
+      };
+    }""", answer)
+    page.evaluate(Path('ui/web_scripts/media_capture.js').read_text(encoding='utf-8'))
+    install_embedded_tiktok(page)
+
+
+def test_tiktok_follow_refused_by_the_server_says_so_in_tiktoks_words(page):
+    install_feed_follow(page, {'status_code': 10000, 'status_msg': 'Você está seguindo rápido demais'})
+    result = page.evaluate("command('toggle_follow')")
+    assert result['ok'] is False
+    assert result['error'] == ('O TikTok recusou a alteração de seguimento de @ana. '
+                               'Motivo: Você está seguindo rápido demais')
+
+
+def test_tiktok_follow_accepted_by_the_server_is_reported_with_its_answer(page):
+    install_feed_follow(page, {'status_code': 0})
+    result = page.evaluate("command('toggle_follow')")
+    assert result['follow_click_sent'] is True and result['follow_commit'] is True
+    assert result['expected_state'] is True
+    # Without the button TikTok shows nothing to click: the menu leaves Seguir out.
+    assert page.evaluate("window.__accessibleHasFollowButton()") is False
+
+
 def test_tiktok_like_is_not_clicked_through_a_login_dialog(page):
     page.set_content(TIKTOK_LIKE_PAGE)
     install_embedded_tiktok(page)

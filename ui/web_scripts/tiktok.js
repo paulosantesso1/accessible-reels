@@ -1301,6 +1301,19 @@
     }
     return null;
   }
+  // Also an unnamed button whose own text starts with Seguir, but only around the video.
+  function followButton(video) {
+    const named = feedFollowButton();
+    if (named || !video) return named;
+    for (const ancestor of ancestorsFor(video)) {
+      const button = [...ancestor.querySelectorAll("button, [role=button]")].find(element => {
+        const text = normalizedText(element.getAttribute("aria-label") || element.textContent).toLowerCase();
+        return visible(element) && /^(seguir|follow|seguindo|following)\b/.test(text);
+      });
+      if (button) return button;
+    }
+    return null;
+  }
   const LIKE_SELECTORS = [
     "[data-e2e=like-button]", "[data-e2e=like-icon]", "[data-e2e=browse-like-icon]",
     "[role=button][aria-label*='curtir' i]", "[role=button][aria-label*='like' i]",
@@ -2187,16 +2200,7 @@
       if (argument?.profile_url && sameProfile(argument.profile_url, info.profile_url) === false) {
         throw new Error("O vídeo mudou. Escolha Seguir de novo no vídeo atual.");
       }
-      let button = feedFollowButton();
-      if (!button) {
-        for (const ancestor of ancestorsFor(video)) {
-          button = [...ancestor.querySelectorAll("button, [role=button]")].find(element => {
-            const text = normalizedText(element.getAttribute("aria-label") || element.textContent).toLowerCase();
-            return visible(element) && /^(seguir|follow|seguindo|following)\b/.test(text);
-          });
-          if (button) break;
-        }
-      }
+      const button = followButton(video);
       if (!button) throw new Error("Este vídeo não oferece um botão para seguir ou deixar de seguir.");
       const visibleState = followState(button);
       const knownState = typeof argument?.known_follow_state === "boolean" ? argument.known_follow_state : null;
@@ -2206,9 +2210,23 @@
         return {...info, needs_follow_state: true, follow_click_sent: false};
       }
       const before = visibleState === null ? knownState : visibleState;
+      const clickedAt = Date.now();
       await trustedClick(button, true, true);
-      await sleep(1200);
-      return {...info, expected_state: !before, follow_click_sent: true};
+      // TikTok's answer to the click: the button changes even when it refuses.
+      let commit = null;
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline && !commit) {
+        await sleep(150);
+        commit = [...(window.__accessibleCommits || [])].reverse()
+          .find(entry => entry.path.includes("/commit/follow/") && entry.at >= clickedAt) || null;
+      }
+      if (commit && !commit.ok) {
+        const reason = commit.message ? ` Motivo: ${commit.message}` : "";
+        throw new Error(`O TikTok recusou a alteração de seguimento de ${info.author}.${reason}`);
+      }
+      if (!commit) await sleep(400);
+      return {...info, expected_state: !before, follow_click_sent: true, follow_commit: Boolean(commit),
+              follow_status: Number.isInteger(commit?.follow_status) ? commit.follow_status : null};
     }
     if (action === "not_interested") return markNotInterested();
     if (action === "toggle_like") {
@@ -2429,6 +2447,9 @@
   // The same button "Seguir" would click, read only when it says its state in words
   // ("Seguir", "Seguindo"): the icon on the avatar tells nothing.
   globalThis.__accessibleFollowState = () => followState(feedFollowButton());
+  // TikTok shows no follow button for an author already followed, nor on the
+  // user's own videos: the Ações menu then leaves Seguir out.
+  globalThis.__accessibleHasFollowButton = () => activeVideo() ? Boolean(followButton(activeVideo())) : null;
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.type !== "accessible-reels-command") return false;
     execute(message.action, message.argument)
