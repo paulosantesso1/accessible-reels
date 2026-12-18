@@ -317,20 +317,21 @@ class PlayerPanelMixin:
         self.search_button = button(page, 'Pesquisar', 'search', sizer)
         self.hide_interface_button = button(page, 'Ocultar interface', 'toggle_interface', sizer)
 
-        video = wx.StaticBoxSizer(wx.VERTICAL, page, 'Vídeo')
-        box = video.GetStaticBox()
-        self.description_link = link(box, 'open_comments', video)
-        self.author_link = link(box, 'open_profile', video)
+        # Plain sizers, not named group boxes: the screen reader would say
+        # "Vídeo" or "Reprodução" on every move between the two groups, and
+        # each control's own name already tells what it does.
+        video = wx.BoxSizer(wx.VERTICAL)
+        self.description_link = link(page, 'open_comments', video)
+        self.author_link = link(page, 'open_profile', video)
         sizer.Add(video, 0, wx.EXPAND | wx.ALL, 4)
         self.player_focus_target = self.description_link
 
-        playback = wx.StaticBoxSizer(wx.VERTICAL, page, 'Reprodução')
-        box = playback.GetStaticBox()
-        self.previous_button = button(box, 'Vídeo anterior', 'previous_video', playback)
-        self.play_button = button(box, toggle_label('paused', None), 'toggle_playback', playback)
-        self.next_button = button(box, 'Próximo vídeo', 'next_video', playback)
-        self.volume_slider = slider(box, 'Volume', 'volume', playback)
-        self.progress_slider = slider(box, 'Progresso', 'progress', playback)
+        playback = wx.BoxSizer(wx.VERTICAL)
+        self.previous_button = button(page, 'Vídeo anterior', 'previous_video', playback)
+        self.play_button = button(page, toggle_label('paused', None), 'toggle_playback', playback)
+        self.next_button = button(page, 'Próximo vídeo', 'next_video', playback)
+        self.volume_slider = slider(page, 'Volume', 'volume', playback)
+        self.progress_slider = slider(page, 'Progresso', 'progress', playback)
         sizer.Add(playback, 0, wx.EXPAND | wx.ALL, 4)
 
         self.actions_button = button(page, 'Ações', 'actions_menu', sizer)
