@@ -115,3 +115,26 @@ def test_video_navigation_does_not_announce_automatic_details(platform, action):
     MainFrame._result(frame, platform, action, None,
                       {'ok': True, 'author': '@ana', 'description': 'Descrição automática.'})
     frame.status.assert_not_called()
+
+
+def link_dialog_event(value):
+    event = Mock()
+    event.GetEventObject.return_value.GetTopLevelParent.return_value.GetValue.return_value = value
+    return event
+
+
+def test_an_invalid_link_is_announced_and_keeps_the_dialog_open():
+    frame = Mock()
+    event = link_dialog_event('não é um link')
+    MainFrame._confirm_video_link(frame, event)
+    frame.status.assert_called_once()
+    assert frame.status.call_args.args[0].startswith('Link inválido.')
+    event.Skip.assert_not_called()
+
+
+def test_a_valid_link_closes_the_dialog_without_a_message():
+    frame = Mock()
+    event = link_dialog_event('https://instagram.com/reel/ABC/')
+    MainFrame._confirm_video_link(frame, event)
+    frame.status.assert_not_called()
+    event.Skip.assert_called_once()

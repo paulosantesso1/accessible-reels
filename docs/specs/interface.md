@@ -125,8 +125,8 @@ viraram um menu nativo.
 | 2 | Comentários | `open_comments` |
 | 3 | Baixar vídeo | `download_video` |
 | 4 | Salvar | `toggle_favorite` |
-| 5 | Seguir | `toggle_follow` (só TikTok) |
-| 6 | Compartilhar | `copy_link` |
+| 5 | Compartilhar | `copy_link` |
+| 6 | Seguir | `toggle_follow` (só TikTok) |
 
 - Enter ou Espaço no botão abre o menu, já no primeiro item. Setas para cima e
   para baixo andam entre os itens, Enter aciona, Esc fecha sem fazer nada.

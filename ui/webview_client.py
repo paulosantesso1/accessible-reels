@@ -479,9 +479,16 @@ class WebViewClient:
             self._write_quiet(apply=True)
 
     def pause_media(self):
-        """Pause the page without marking the platform inactive, so its commands keep working."""
-        if self.alive and self.ready:
-            self.view.RunScriptAsync("document.querySelectorAll('video,audio').forEach(v => v.pause());")
+        """Pause the page and keep it silent until a video is asked for.
+
+        The platform stays active, so its commands keep working. Silent rather
+        than only paused: a page still loading has nothing to pause yet, and
+        would start its video once loaded; the load applies the silence again.
+        """
+        if not self.alive:
+            return
+        self.quiet = self._quiet_used = True
+        self._write_quiet(apply=True)
 
     def read_position(self, callback):
         """Read where the video is without entering the command queue.

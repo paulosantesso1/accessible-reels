@@ -1411,6 +1411,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _activation_changed(self, event):
         active = event.GetActive()
         self._sync_system_hotkeys(active)
+        self._actions_menu_activation(active)
         if active:
             self._restore_offscreen_position()
             # The embedded page can be suspended by the browser engine while
@@ -1844,9 +1845,21 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         with wx.TextEntryDialog(self, 'Cole a URL de um vídeo do TikTok, Reel do Instagram ou Short do YouTube:',
                                 'Abrir link a partir de uma URL') as dialog:
             dialog.FindWindow(wx.ID_OK).SetLabel('Abrir vídeo')
+            dialog.Bind(wx.EVT_BUTTON, self._confirm_video_link, id=wx.ID_OK)
             if dialog.ShowModal() != wx.ID_OK:
                 return
             self.open_video_link(dialog.GetValue())
+
+    def _confirm_video_link(self, event):
+        # Checked while the dialog is still open: closed, the focus returning
+        # to the window would cut the error off, and the text would be lost.
+        dialog = event.GetEventObject().GetTopLevelParent()
+        try:
+            parse_video_link(dialog.GetValue())
+        except VideoControlError as error:
+            self.status(str(error))
+            return
+        event.Skip()
 
     def open_video_link(self, value):
         try:

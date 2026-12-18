@@ -10,7 +10,7 @@ import wx.adv
 
 from app_logging import get_logger
 from ui.shortcuts import SEEK_SECONDS, display_shortcut
-from ui.sounds import popup_menu_sound
+from ui.sounds import popup_menu_sound, stop_menu_back_sound
 from ui.webview_client import is_tiktok_live_url
 from video_download import save_download_settings
 
@@ -21,7 +21,7 @@ LOADING_TEXT = 'Carregando vídeo...'
 # and the shortcut keeps explaining why.
 # Following is in the menu only on TikTok, where the profile confirms the change. On
 # Instagram and YouTube undoing it was never checked against the site, and Kwai has none.
-PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite', 'toggle_follow'}),
+PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite', 'not_interested', 'toggle_follow'}),
                       'Instagram': frozenset({'toggle_follow'}), 'YouTube': frozenset({'toggle_follow'})}
 # What the page confirmed about the video on screen. It stops being true as soon
 # as another video takes its place; the volume belongs to the player and stays.
@@ -39,9 +39,14 @@ ACTION_MENU = (
     ('toggle_like', 'liked'),
     ('open_comments', 'Comentários'),
     ('download_video', 'Baixar vídeo'),
+    ('download_audio', 'Baixar áudio'),
     ('toggle_favorite', 'favorited'),
-    ('toggle_follow', 'following'),
     ('copy_link', 'Compartilhar'),
+    ('toggle_follow', 'following'),
+    ('read_follow_status', 'Verificar se você segue'),
+    ('not_interested', 'Não tenho interesse'),
+    ('toggle_mute', 'Ativar ou desativar mudo'),
+    ('toggle_auto_scroll', 'Ativar ou desativar rolagem automática'),
 )
 # Offered only while a live stream is on screen: a common video has no chat.
 LIVE_CHAT_ITEMS = (
@@ -77,6 +82,16 @@ SLIDER_ACTIONS = {'volume': ('volume_down', 'volume_up'), 'progress': ('seek_bac
 SLIDER_IGNORED_KEYS = frozenset({wx.WXK_HOME, wx.WXK_END, wx.WXK_PAGEUP, wx.WXK_PAGEDOWN})
 MAX_DESCRIPTION_LINES = 6
 WM_KEYDOWN, VK_DOWN = 0x0100, 0x28
+VK_MENU = 0x12
+# How often a menu Alt closed checks for Alt+Tab's switch, how long after Alt
+# is released it still waits for it, and when a returning window reopens it.
+ALT_POLL_MS, ALT_SWITCH_GRACE_MS, MENU_RETURN_MS = 100, 400, 150
+
+
+def alt_held():
+    if wx.Platform != '__WXMSW__':
+        return False
+    return bool(ctypes.windll.user32.GetAsyncKeyState(VK_MENU) & 0x8000)
 
 
 def toggle_label(kind, state):
@@ -416,11 +431,70 @@ class PlayerPanelMixin:
             ctypes.windll.user32.PostMessageW(wintypes.HWND(self.GetHandle()), WM_KEYDOWN, VK_DOWN, 0)
         position = self.ScreenToClient(self.actions_button.ClientToScreen((0, self.actions_button.GetSize().height)))
         # Run the action only after the menu is gone: it may move the focus.
-        chosen = self.GetPopupMenuSelectionFromUser(menu, position)
+        self._actions_menu_left = self._actions_menu_away = False
+        self._actions_menu_open = True
+        try:
+            chosen = self.GetPopupMenuSelectionFromUser(menu, position)
+        finally:
+            self._actions_menu_open = False
         menu.Destroy()
+        if chosen not in actions and (self._actions_menu_away or not self._window_in_front() or alt_held()):
+            # Windows closes a popup menu as soon as Alt goes down, before
+            # Alt+Tab even switches windows, and again when another window
+            # comes to the front. Only Esc or an action ends the menu: it comes
+            # back, untouched, when this window does.
+            self._actions_menu_left = True
+            # Not a close: the back sound is only for Esc.
+            stop_menu_back_sound(self)
+            logger.info('Actions menu closed by a window switch; it reopens on return')
+            if not self._actions_menu_away:
+                wx.CallLater(ALT_POLL_MS, self._wait_for_alt_release, ALT_SWITCH_GRACE_MS)
+            return
         popup_menu_sound(self, chosen in actions)
         if chosen in actions:
             self._invoke_shortcut(actions[chosen])
+
+    def _window_in_front(self):
+        if wx.Platform != '__WXMSW__':
+            return True
+        return ctypes.windll.user32.GetForegroundWindow() == self.GetHandle()
+
+    def _wait_for_alt_release(self, grace):
+        """Alt closed the menu: keep it for the window's return, unless no switch follows."""
+        if not getattr(self, '_actions_menu_left', False) or getattr(self, '_actions_menu_away', False):
+            return
+        if alt_held():
+            wx.CallLater(ALT_POLL_MS, self._wait_for_alt_release, ALT_SWITCH_GRACE_MS)
+        elif grace > 0:
+            # Windows switches only after Alt is released: give it a moment.
+            wx.CallLater(ALT_POLL_MS, self._wait_for_alt_release, grace - ALT_POLL_MS)
+        else:
+            # Alt alone or an Alt shortcut, with no window switch: as before,
+            # the menu stays closed.
+            self._actions_menu_left = False
+
+    def _actions_menu_activation(self, active):
+        """Called by the window's activation: remembers or brings back a menu Alt+Tab closed."""
+        if not active:
+            if getattr(self, '_actions_menu_open', False) or getattr(self, '_actions_menu_left', False):
+                self._actions_menu_away = True
+                self._actions_menu_left = True
+        elif getattr(self, '_actions_menu_left', False) and not getattr(self, '_actions_menu_open', False):
+            self._actions_menu_away = False
+            # After the activation: Windows gives the focus back to the button first.
+            wx.CallLater(MENU_RETURN_MS, self._reopen_actions_menu)
+
+    def _reopen_actions_menu(self):
+        if not getattr(self, '_actions_menu_left', False) or getattr(self, '_closing_app', False):
+            return
+        self._actions_menu_left = False
+        button = getattr(self, 'actions_button', None)
+        focus = wx.Window.FindFocus()
+        # Only where it was left: anything the user did since wins over the menu.
+        if button and self.IsActive() and button.IsShownOnScreen() and focus in (button, None):
+            if focus is None:
+                button.SetFocus()
+            self._open_actions_menu()
 
     def _player_key(self, event, focused):
         """Arrow, Tab and Enter handling for the Player. True when the key was used."""
@@ -764,6 +838,10 @@ class PlayerPanelMixin:
     def back_to_start_menu(self, event=None):
         name = self._active_name
         client = self.clients.get(name)
+        # A tab passed through quickly would still open, or a list still
+        # loading take the screen, after the menu is shown.
+        self._stop_tab_timer()
+        self._stop_unopened_library()
         if client is not None and self.current() is not None:
             # The video must not talk over the menu being read.
             client.pause_media()
