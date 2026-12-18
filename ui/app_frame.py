@@ -2269,6 +2269,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             'author': result.get('author') or 'este autor',
             'read_for_feed_click': action == 'toggle_follow' and result.get('needs_follow_state'),
             'status_only': action == 'read_follow_status',
+            # The answer is about this video's author, and only names its menu item.
+            'link': data.get('link'),
+            'profile_url': profile_url,
         }
         data['follow_verification'] = context
 
@@ -2298,6 +2301,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             worker.close()
         author = context['author']
         state = result.get('state')
+        data = self.platform_data['TikTok']
+        same_video = bool(context.get('link')) and context.get('link') == data.get('link')
+        logger.info('TikTok follow check: expected=%s profile=%s', context.get('expected_state'),
+                    state if result.get('ok') is True else None)
+        if result.get('ok') is True and isinstance(state, bool) and same_video:
+            # Confirmed by the author's profile: the Ações menu says what choosing it will do.
+            data['following'] = state
         if context.get('status_only'):
             if result.get('ok') is True and isinstance(state, bool):
                 message = f'Você segue {author}.' if state else f'Você não segue {author}.'
@@ -2312,11 +2322,20 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 message = result.get('error') or 'Não foi possível confirmar o estado de seguimento.'
             else:
                 client = self.clients.get('TikTok')
-                if client and not client.pending:
-                    client.execute('toggle_follow', {'known_follow_state': state},
-                                   lambda response: self._result('TikTok', 'toggle_follow', None, response))
+                if not same_video:
+                    # The state read belongs to the author chosen; another video is on screen now.
+                    message = 'O vídeo mudou. Escolha Seguir de novo no vídeo atual.'
+                elif client and not client.pending:
+                    def clicked(response):
+                        # The wait was already announced when the choice was made.
+                        if isinstance(response, dict):
+                            response = {**response, 'follow_continued': True}
+                        self._result('TikTok', 'toggle_follow', None, response)
+                    client.execute('toggle_follow', {'known_follow_state': state,
+                                                     'profile_url': context.get('profile_url')}, clicked)
                     return
-                message = 'O vídeo ainda está carregando. Tente novamente em alguns instantes.'
+                else:
+                    message = 'O vídeo ainda está carregando. Tente novamente em alguns instantes.'
             self.platform_data['TikTok']['last_follow_message'] = message
             if not self._closing_app:
                 self.status(message)
@@ -2423,10 +2442,17 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if self._start_tiktok_follow_verification(action, result):
                 self.status('Um momento, consultando se você segue.')
                 return
+        if name == 'TikTok' and action == 'toggle_follow' and result.get('follow_click_sent'):
+            # Clicked but not yet confirmed: the menu goes back to naming both choices.
+            data.pop('following', None)
+            # Only whether TikTok answered the click: nothing about the account.
+            logger.info('TikTok follow answer seen: %s follow_status=%s', result.get('follow_commit') is True,
+                        result.get('follow_status') if isinstance(result.get('follow_status'), int) else None)
         if (name == 'TikTok' and action == 'toggle_follow'
                 and self._start_tiktok_follow_verification(action, result)):
-            self.status('Um momento, alterando o seguimento de ' +
-                        data.get('author', 'este autor') + '.')
+            if not result.get('follow_continued'):
+                self.status('Um momento, alterando o seguimento de ' +
+                            data.get('author', 'este autor') + '.')
             return
         message = 'Comando concluído.'
         if action in SEEK_SECONDS:

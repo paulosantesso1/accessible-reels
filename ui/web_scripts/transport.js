@@ -92,12 +92,18 @@
                    paused: video.paused, volume: video.muted ? 0 : video.volume};
     // Whether the video is liked or saved, when the page shows it: the Player's
     // buttons are then named for what they will do instead of for both.
-    for (const [key, read] of [['liked', '__accessibleLikeState'], ['favorited', '__accessibleFavoriteState']]) {
+    for (const [key, read] of [['liked', '__accessibleLikeState'], ['favorited', '__accessibleFavoriteState'],
+                               ['following', '__accessibleFollowState']]) {
       try {
         const value = globalThis[read]?.();
         if (typeof value === 'boolean') state[key] = value;
       } catch (_error) {
       }
+    }
+    try {
+      const shown = globalThis.__accessibleHasFollowButton?.();
+      if (typeof shown === 'boolean') state.follow_button = shown;
+    } catch (_error) {
     }
     return state;
   };

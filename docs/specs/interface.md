@@ -126,12 +126,14 @@ viraram um menu nativo.
 | 3 | Baixar vídeo | `download_video` |
 | 4 | Salvar | `toggle_favorite` |
 | 5 | Compartilhar | `copy_link` |
+| 6 | Seguir | `toggle_follow` (só TikTok) |
 
 - Enter ou Espaço no botão abre o menu, já no primeiro item. Setas para cima e
   para baixo andam entre os itens, Enter aciona, Esc fecha sem fazer nada.
 - Ao fechar, o foco volta para o botão Ações. A ação só roda depois que o menu
   fecha, porque ela pode levar o foco para outra tela.
-- Cada item mostra o atalho configurado da ação.
+- Cada item mostra o atalho configurado da ação. Seguir não tem atalho; Alt+G
+  só lê se você segue o autor.
 - Só as setas para cima e para baixo andam no menu; as laterais e o Tab não
   fazem nada.
 - Numa live do TikTok, o menu começa pelas funções do chat (`toggle_live_chat` e
@@ -180,19 +182,34 @@ viraram um menu nativo.
 ### Nomes que mudam com o estado
 
 - "Pausar" quando está tocando, "Reproduzir" quando está parado.
-- "Curtir" / "Descurtir"; "Salvar" / "Remover dos salvos".
-- O nome só muda depois que a página confirma o estado. Enquanto o estado é
-  desconhecido, o botão se chama "Pausar ou reproduzir", "Curtir ou descurtir" e
-  "Salvar ou remover dos salvos".
+- "Curtir" / "Descurtir"; "Salvar" / "Remover dos salvos"; "Seguir" / "Deixar de seguir".
+- O nome só muda depois que a página (ou, para Seguir, o perfil do autor)
+  confirma o estado. Enquanto o estado é desconhecido, o nome é "Pausar ou
+  reproduzir", "Curtir ou descurtir", "Salvar ou remover dos salvos" e "Seguir
+  ou deixar de seguir".
 - O estado confirmado vale para o vídeo em que foi confirmado: ao trocar de
-  vídeo, os três nomes voltam ao estado desconhecido.
-- Curtir e Salvar são itens do menu Ações; o nome é definido quando ele abre.
-- Os três nomes não esperam o primeiro clique: quando o vídeo chega, e quando
+  vídeo, os quatro nomes voltam ao estado desconhecido.
+- Curtir, Salvar e Seguir são itens do menu Ações; o nome é definido quando ele abre.
+- Seguir se chama "Seguir", "Deixar de seguir" ou, sem estado conhecido,
+  "Seguir ou deixar de seguir". O estado vem do botão Seguir/Seguindo ao lado
+  do autor, quando ele diz o estado em palavras, ou do perfil, depois de
+  Alt+G ou de seguir pelo menu. O ícone sobre o avatar não diz o estado. O item
+  só existe no TikTok, onde o perfil confirma a mudança antes do anúncio. Some
+  quando o vídeo não tem botão de seguir (autor já seguido no Para você, ou o
+  próprio vídeo). Se o TikTok recusar o clique, o aviso traz o motivo que ele deu.
+- Em dezembro de 2026 o TikTok desfazia em segundos o seguir feito pelo navegador
+  do computador (no aplicativo e no Chrome), mesmo respondendo que aceitou;
+  deixar de seguir ficava. O aplicativo então diz que o TikTok não confirmou.
+- Depois do clique em Seguir, o nome volta a "Seguir ou deixar de seguir" até o
+  perfil confirmar. Se outro vídeo entrar enquanto o perfil é lido, o clique não
+  acontece e o aplicativo pede para escolher Seguir de novo.
+- Os nomes não esperam o primeiro clique: quando o vídeo chega, e quando
   Pausar ou Ações recebe o foco, o aplicativo pergunta à página se o vídeo está
-  curtido, salvo e pausado (uma leitura só, fora da fila de comandos, como a da
-  posição). Curtido: TikTok, Instagram e YouTube. Salvo: TikTok e Instagram.
-  Pausado: todas as redes. Se a página não mostrar o estado, o nome continua o
-  de estado desconhecido.
+  curtido, salvo e pausado e, no TikTok, se você segue o autor (uma leitura só,
+  fora da fila de comandos, como a da posição). Curtido: TikTok, Instagram e
+  YouTube. Salvo: TikTok e Instagram. Pausado: todas as redes. Se a página não
+  mostrar o estado, o nome continua o de estado desconhecido. Ações não pergunta
+  de novo só por causa do Seguir: com o ícone do avatar, a resposta seria a mesma.
 - Se a rede mudar o estado sozinha, o nome pode ficar desatualizado até a próxima
   ação ou até F5.
 

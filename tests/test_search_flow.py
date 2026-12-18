@@ -302,14 +302,33 @@ def test_verified_state_retries_the_feed_click():
     worker = Mock()
     client = Mock(pending=None)
     frame.clients = {'TikTok': client}
-    frame.platform_data = {'TikTok': {'follow_verification': {
+    frame.platform_data = {'TikTok': {'link': 'https://www.tiktok.com/@ana/video/1', 'follow_verification': {
         'toggle': True, 'author': '@ana', 'worker': worker, 'read_for_feed_click': True,
+        'link': 'https://www.tiktok.com/@ana/video/1', 'profile_url': 'https://www.tiktok.com/@ana',
     }}}
 
     MainFrame._finish_tiktok_follow_verification(frame, {'ok': True, 'state': False})
 
     client.execute.assert_called_once()
-    assert client.execute.call_args.args[:2] == ('toggle_follow', {'known_follow_state': False})
+    assert client.execute.call_args.args[:2] == ('toggle_follow', {
+        'known_follow_state': False, 'profile_url': 'https://www.tiktok.com/@ana'})
+
+
+def test_a_state_read_for_another_video_does_not_click():
+    frame = mock_frame()
+    frame._closing_app = False
+    client = Mock(pending=None)
+    frame.clients = {'TikTok': client}
+    frame.platform_data = {'TikTok': {'link': 'https://www.tiktok.com/@bia/video/2', 'follow_verification': {
+        'toggle': True, 'author': '@ana', 'worker': Mock(), 'read_for_feed_click': True,
+        'link': 'https://www.tiktok.com/@ana/video/1', 'profile_url': 'https://www.tiktok.com/@ana',
+    }}}
+
+    MainFrame._finish_tiktok_follow_verification(frame, {'ok': True, 'state': False})
+
+    client.execute.assert_not_called()
+    frame.status.assert_called_once_with('O vídeo mudou. Escolha Seguir de novo no vídeo atual.')
+    assert 'following' not in frame.platform_data['TikTok']
 
 
 def test_profile_follow_announces_that_the_change_is_in_progress():
@@ -327,6 +346,22 @@ def test_profile_follow_announces_that_the_change_is_in_progress():
     MainFrame._result(frame, 'TikTok', 'toggle_follow', None, result)
 
     frame.status.assert_called_once_with('Um momento, alterando o seguimento de @ana.')
+
+
+def test_the_click_after_the_profile_read_is_not_announced_twice_and_forgets_the_old_state():
+    frame = Mock()
+    frame._active_name = 'TikTok'
+    frame._closing_app = False
+    frame.platform_data = {'TikTok': {'following': False}}
+    frame._restore_fields = Mock()
+    frame._start_tiktok_follow_verification.return_value = True
+    result = {'ok': True, 'author': '@ana', 'profile_url': 'https://www.tiktok.com/@ana',
+              'follow_click_sent': True, 'expected_state': True, 'follow_continued': True}
+
+    MainFrame._result(frame, 'TikTok', 'toggle_follow', None, result)
+
+    frame.status.assert_not_called()
+    assert 'following' not in frame.platform_data['TikTok']
 
 
 def test_tiktok_follow_shortcut_stays_in_player():
@@ -429,6 +464,22 @@ def test_follow_status_reports_the_verified_state():
     MainFrame._finish_tiktok_follow_verification(frame, {'ok': True, 'state': True})
 
     frame.status.assert_called_once_with('Você segue @ana.')
+
+
+@pytest.mark.parametrize('link, remembered', [('https://www.tiktok.com/@ana/video/1', True),
+                                              ('https://www.tiktok.com/@bia/video/2', False)])
+def test_a_confirmed_follow_state_names_the_menu_item_of_that_video_only(link, remembered):
+    frame = mock_frame()
+    frame._closing_app = False
+    frame.platform_data = {'TikTok': {'link': link, 'follow_verification': {
+        'toggle': True, 'expected_state': False, 'author': '@ana', 'worker': Mock(),
+        'link': 'https://www.tiktok.com/@ana/video/1',
+    }}}
+    MainFrame._finish_tiktok_follow_verification(frame, {'ok': True, 'state': False})
+    frame.status.assert_called_once_with('Você deixou de seguir @ana.')
+    assert ('following' in frame.platform_data['TikTok']) is remembered
+    if remembered:
+        assert frame.platform_data['TikTok']['following'] is False
 
 
 def test_visible_follow_click_is_not_success_when_profile_disagrees():

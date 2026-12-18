@@ -9,9 +9,17 @@
   window.__accessibleCommits = commits;
   const recordCommit = (value, body) => {
     const url = new URL(value, location.href);
-    const action = url.searchParams.get('action');
-    if (action === null) return;
-    commits.push({path: url.pathname, action, ok: body?.status_code === 0, at: Date.now()});
+    // Following sends "action_type", or nothing in the address; its answer is
+    // kept anyway, so a refusal can be told apart from a click that sent nothing.
+    const follow = url.pathname.includes('/commit/follow/');
+    const action = url.searchParams.get('action') ?? (follow ? url.searchParams.get('action_type') : null);
+    if (action === null && !follow) return;
+    const entry = {path: url.pathname, action, ok: body?.status_code === 0, at: Date.now()};
+    // A refused follow is explained to the user in TikTok's own words.
+    if (follow && !entry.ok && typeof body?.status_msg === 'string') entry.message = body.status_msg.slice(0, 160);
+    // What TikTok says the relation became: an accepted request can still leave it unchanged.
+    if (follow && Number.isInteger(body?.follow_status)) entry.follow_status = body.follow_status;
+    commits.push(entry);
     while (commits.length > 20) commits.shift();
   };
   const lists = new Map();
