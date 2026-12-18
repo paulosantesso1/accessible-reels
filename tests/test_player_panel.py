@@ -179,7 +179,8 @@ def test_button_click_runs_the_same_action(host):
     host._invoke_shortcut.assert_called_once_with('next_video')
 
 
-MENU_ACTIONS = ['toggle_like', 'open_comments', 'download_video', 'toggle_favorite', 'copy_link']
+MENU_ACTIONS = ['toggle_like', 'open_comments', 'download_video', 'download_audio', 'toggle_favorite', 'copy_link',
+                'read_follow_status', 'not_interested', 'toggle_mute', 'toggle_auto_scroll']
 
 
 def open_menu(host, choose=None):
@@ -200,7 +201,10 @@ def open_menu(host, choose=None):
 def test_the_actions_menu_names_toggles_by_the_confirmed_state():
     assert action_menu_items('TikTok', {'liked': True, 'favorited': False}) == [
         ('toggle_like', 'Descurtir'), ('open_comments', 'Comentários'), ('download_video', 'Baixar vídeo'),
-        ('toggle_favorite', 'Salvar'), ('copy_link', 'Compartilhar')]
+        ('download_audio', 'Baixar áudio'), ('toggle_favorite', 'Salvar'), ('copy_link', 'Compartilhar'),
+        ('read_follow_status', 'Verificar se você segue'), ('not_interested', 'Não tenho interesse'),
+        ('toggle_mute', 'Ativar ou desativar mudo'),
+        ('toggle_auto_scroll', 'Ativar ou desativar rolagem automática')]
     assert action_menu_items('TikTok', {})[0] == ('toggle_like', 'Curtir ou descurtir')
 
 
@@ -336,7 +340,8 @@ def test_a_failed_command_reaches_the_player_before_being_announced():
 def test_actions_the_platform_lacks_are_left_out_of_the_menu(host):
     host._active_name = 'Kwai'
     assert [text.split('\t')[0] for text in open_menu(host)] == [
-        'Comentários', 'Baixar vídeo', 'Compartilhar']
+        'Comentários', 'Baixar vídeo', 'Baixar áudio', 'Compartilhar', 'Verificar se você segue',
+        'Ativar ou desativar mudo', 'Ativar ou desativar rolagem automática']
 
 
 def test_sliders_tell_name_and_value_in_words(host):
@@ -464,7 +469,7 @@ def test_the_actions_button_asks_the_page_until_like_and_save_are_known(host):
     host._player_focused(focus_event(host.actions_button))
     assert read.call_count == 2
     read.call_args.args[0]({'position': 3, 'liked': True, 'favorited': True, 'paused': True})
-    assert [text.split('\t')[0] for text in open_menu(host)][::3] == ['Descurtir', 'Remover dos salvos']
+    assert [text.split('\t')[0] for text in open_menu(host)][:5:4] == ['Descurtir', 'Remover dos salvos']
     assert host.play_button.GetLabel() == 'Reproduzir'
     host._player_focused(focus_event(host.actions_button))
     assert read.call_count == 2

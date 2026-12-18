@@ -19,7 +19,7 @@ logger = get_logger()
 LOADING_TEXT = 'Carregando vídeo...'
 # Actions a platform's site has no function for; the menu leaves them out there,
 # and the shortcut keeps explaining why.
-PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite'})}
+PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite', 'not_interested'})}
 # What the page confirmed about the video on screen. It stops being true as soon
 # as another video takes its place; the volume belongs to the player and stays.
 VIDEO_STATE_KEYS = ('paused', 'liked', 'favorited', 'position', 'duration')
@@ -33,8 +33,13 @@ ACTION_MENU = (
     ('toggle_like', 'liked'),
     ('open_comments', 'Comentários'),
     ('download_video', 'Baixar vídeo'),
+    ('download_audio', 'Baixar áudio'),
     ('toggle_favorite', 'favorited'),
     ('copy_link', 'Compartilhar'),
+    ('read_follow_status', 'Verificar se você segue'),
+    ('not_interested', 'Não tenho interesse'),
+    ('toggle_mute', 'Ativar ou desativar mudo'),
+    ('toggle_auto_scroll', 'Ativar ou desativar rolagem automática'),
 )
 # Offered only while a live stream is on screen: a common video has no chat.
 LIVE_CHAT_ITEMS = (
