@@ -478,18 +478,6 @@ class WebViewClient:
             self.quiet = False
             self._write_quiet(apply=True)
 
-    def pause_media(self):
-        """Pause the page and keep it silent until a video is asked for.
-
-        The platform stays active, so its commands keep working. Silent rather
-        than only paused: a page still loading has nothing to pause yet, and
-        would start its video once loaded; the load applies the silence again.
-        """
-        if not self.alive:
-            return
-        self.quiet = self._quiet_used = True
-        self._write_quiet(apply=True)
-
     def read_position(self, callback):
         """Read where the video is without entering the command queue.
 

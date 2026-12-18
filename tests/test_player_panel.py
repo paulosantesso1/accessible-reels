@@ -125,7 +125,7 @@ class Host(PlayerPanelMixin, wx.Frame):
         self.shortcuts = {'toggle_like': 'Alt+L'}
         self._invoke_shortcut = Mock()
         self._show_start_menu = Mock()
-        self._stop_unopened_library = Mock()
+        self._close_platforms = Mock(return_value=True)
         self.dispatch = Mock()
         self.view = object()
         self._build_player_tabs(self)
@@ -614,9 +614,9 @@ def test_each_button_tells_the_shortcut_of_its_action(host):
     assert host.next_button.GetLabel() == 'Próximo vídeo Alt+Seta para baixo'
     # The key in use, not the default one.
     assert open_menu(host)[:2] == ['Curtir ou descurtir\tCtrl+L', 'Comentários\tAlt+Shift+C']
-    # Ações and Voltar have no shortcut of their own.
+    # Ações has no shortcut of its own; Voltar shares the start menu's.
     assert host.actions_button.GetLabel() == 'Ações'
-    assert host.back_button.GetLabel() == 'Voltar'
+    assert host.back_button.GetLabel() == 'Voltar Alt+M'
     assert host.search_button.GetLabel() == 'Pesquisar Alt+E'
     assert host.hide_interface_button.GetLabel() == 'Ocultar interface Alt+O'
     assert host.volume_slider.accessible.GetName(0) == (
@@ -648,14 +648,17 @@ def test_a_failed_position_read_is_not_announced(host):
     assert 'position' not in host.platform_data['TikTok']
 
 
-def test_back_pauses_the_video_and_shows_the_start_menu(host):
-    host.platform_data['TikTok']['paused'] = False
+def test_back_closes_the_platforms_and_shows_the_start_menu(host):
     assert host._player_key(key_event(wx.WXK_RETURN), host.back_button) is True
-    host.clients['TikTok'].pause_media.assert_called_once_with()
-    host.clients['TikTok'].navigate.assert_not_called()
+    host._close_platforms.assert_called_once_with()
     host._show_start_menu.assert_called_once_with()
-    assert 'paused' not in host.platform_data['TikTok']
     host._invoke_shortcut.assert_not_called()
+
+
+def test_back_stays_while_a_platform_cannot_be_closed(host):
+    host._close_platforms.return_value = False
+    host.back_to_start_menu()
+    host._show_start_menu.assert_not_called()
 
 
 def test_back_drops_a_tab_that_was_only_passed_through(host):
@@ -663,25 +666,6 @@ def test_back_drops_a_tab_that_was_only_passed_through(host):
     host.back_to_start_menu()
     timer.Stop.assert_called_once_with()
     assert host._tab_timer is None
-    host._stop_unopened_library.assert_called_once_with()
-
-
-def test_returning_to_the_player_resumes_only_what_back_paused(host):
-    host.activities.AddPage(wx.Panel(host.activities), 'Menu inicial')
-    host.back_to_start_menu()
-    host._return_to_player()
-    host.dispatch.assert_called_once_with('play')
-    assert host.activities.GetSelection() == 0
-    host._return_to_player()
-    host.dispatch.assert_called_once_with('play')
-
-
-def test_a_video_the_user_had_paused_stays_paused_after_the_menu(host):
-    host.activities.AddPage(wx.Panel(host.activities), 'Menu inicial')
-    host.platform_data['TikTok']['paused'] = True
-    host.back_to_start_menu()
-    host._return_to_player()
-    host.dispatch.assert_not_called()
 
 
 def test_page_result_reaches_the_player_through_the_frame():
@@ -794,3 +778,9 @@ def test_the_menu_does_not_come_back_where_the_focus_moved(host):
         host._reopen_actions_menu()
     reopen.assert_not_called()
     assert host._actions_menu_left is False
+
+
+def test_voltar_carries_the_key_of_the_start_menu(host):
+    host.shortcuts = {'back_to_start_menu': 'Alt+M'}
+    host._render_player()
+    assert host.back_button.GetLabel() == 'Voltar Alt+M'

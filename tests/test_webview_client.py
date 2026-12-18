@@ -692,37 +692,6 @@ def test_a_position_answer_from_a_replaced_document_is_dropped():
     callback.assert_not_called()
 
 
-def test_pausing_from_the_menu_keeps_the_platform_active():
-    client = make_client()
-    client.alive = client.ready = client.active = True
-    client.pause_media()
-    assert client.active is True
-    assert '__accessibleSetQuiet?.(true)' in client.view.RunScriptAsync.call_args.args[0]
-
-
-def test_a_page_paused_while_loading_stays_silent_once_loaded():
-    # Tabs passed through quickly leave a page loading; Voltar comes before it is ready.
-    client = make_client()
-    client.alive = client.active = True
-    client.ready = False
-    client.pause_media()
-    client.view.RunScriptAsync.reset_mock()
-    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
-        client._loaded(Mock())
-        evaluate.call_args.args[2](True, None)
-    assert any('__accessibleSetQuiet?.(true)' in call.args[0]
-               for call in client.view.RunScriptAsync.call_args_list)
-
-
-def test_asking_for_the_video_again_ends_the_silence_of_the_menu():
-    client = make_client()
-    client.alive = client.ready = client.active = True
-    client.pause_media()
-    with patch('ui.webview_client.wx.CallLater'), patch('ui.webview_client.webview_native.evaluate'):
-        client.execute('play', None, Mock())
-    assert client.quiet is False
-
-
 @pytest.mark.parametrize('url, live', [
     ('https://www.tiktok.com/@ana/live', True), ('https://www.tiktok.com/@ana/live/?x=1', True),
     ('https://live.tiktok.com/@ana', True), ('https://www.tiktok.com/live', True),

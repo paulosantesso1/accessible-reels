@@ -313,7 +313,7 @@ class PlayerPanelMixin:
         self._player_order.append(self.player_tabs)
         self.player_tabs.Bind(wx.EVT_SET_FOCUS, self._player_focused)
 
-        self.back_button = button(page, 'Voltar', 'back', sizer)
+        self.back_button = button(page, 'Voltar', 'back_to_start_menu', sizer)
         self.search_button = button(page, 'Pesquisar', 'search', sizer)
         self.hide_interface_button = button(page, 'Ocultar interface', 'toggle_interface', sizer)
 
@@ -349,7 +349,7 @@ class PlayerPanelMixin:
 
     def _player_invoke(self, control):
         action = self._player_actions[control]
-        if action == 'back':
+        if action == 'back_to_start_menu':
             self.back_to_start_menu()
         elif action == 'actions_menu':
             self._open_actions_menu()
@@ -822,18 +822,11 @@ class PlayerPanelMixin:
             self._render_player()
 
     def back_to_start_menu(self, event=None):
-        name = self._active_name
-        client = self.clients.get(name)
-        # A tab passed through quickly would still open, or a list still
-        # loading take the screen, after the menu is shown.
+        """Close the platforms and show the start menu, where one is chosen again."""
+        if not self._close_platforms():
+            return
+        # A tab passed through quickly would still open after the menu is shown.
         self._stop_tab_timer()
-        self._stop_unopened_library()
-        if client is not None and self.current() is not None:
-            # The video must not talk over the menu being read.
-            client.pause_media()
-            data = self.platform_data.setdefault(name, {})
-            # A video the user had already paused stays paused on the way back.
-            data['resume_from_menu'] = data.pop('paused', None) is not True
         self._show_start_menu()
 
     def _focus_player_top(self):
@@ -844,10 +837,3 @@ class PlayerPanelMixin:
         """
         self.player_focus_target = self.description_link
         self.description_link.SetFocus()
-
-    def _return_to_player(self):
-        """Back from the start menu to the platform that is already on screen."""
-        if self._show_player_page():
-            self._focus_player_top()
-        if self.platform_data.get(self._active_name, {}).pop('resume_from_menu', False):
-            self.dispatch('play')
