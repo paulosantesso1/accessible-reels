@@ -41,4 +41,4 @@ def parse_video_link(value):
             return 'Kwai', validate_kwai_url(value)
     except (ValueError, VideoControlError):
         pass
-    raise VideoControlError('Cole um link de vídeo do TikTok, Reel do Instagram, Short do YouTube ou vídeo do Kwai.')
+    raise VideoControlError('Link inválido. Cole um link de vídeo do TikTok, Reel do Instagram, Short do YouTube ou vídeo do Kwai.')
