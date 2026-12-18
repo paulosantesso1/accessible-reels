@@ -125,6 +125,7 @@ class Host(PlayerPanelMixin, wx.Frame):
         self.shortcuts = {'toggle_like': 'Alt+L'}
         self._invoke_shortcut = Mock()
         self._show_start_menu = Mock()
+        self._stop_unopened_library = Mock()
         self.dispatch = Mock()
         self.view = object()
         self._build_player_tabs(self)
@@ -655,6 +656,14 @@ def test_back_pauses_the_video_and_shows_the_start_menu(host):
     host._show_start_menu.assert_called_once_with()
     assert 'paused' not in host.platform_data['TikTok']
     host._invoke_shortcut.assert_not_called()
+
+
+def test_back_drops_a_tab_that_was_only_passed_through(host):
+    host._tab_timer = timer = Mock()
+    host.back_to_start_menu()
+    timer.Stop.assert_called_once_with()
+    assert host._tab_timer is None
+    host._stop_unopened_library.assert_called_once_with()
 
 
 def test_returning_to_the_player_resumes_only_what_back_paused(host):

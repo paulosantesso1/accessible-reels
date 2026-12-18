@@ -824,6 +824,10 @@ class PlayerPanelMixin:
     def back_to_start_menu(self, event=None):
         name = self._active_name
         client = self.clients.get(name)
+        # A tab passed through quickly would still open, or a list still
+        # loading take the screen, after the menu is shown.
+        self._stop_tab_timer()
+        self._stop_unopened_library()
         if client is not None and self.current() is not None:
             # The video must not talk over the menu being read.
             client.pause_media()
