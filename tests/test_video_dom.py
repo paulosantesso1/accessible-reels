@@ -287,6 +287,42 @@ def test_tiktok_follow_clicks_feed_button_when_it_exposes_a_state(page):
     assert page.evaluate("command('author')")['follow_state'] is True
 
 
+def test_tiktok_page_tells_the_follow_state_only_from_a_button_that_says_it(page):
+    page.set_content('''<article><video id="active" style="width:600px;height:400px"></video>
+        <button data-e2e="cinema-video-info-follow" style="width:80px;height:40px">Seguindo</button></article>''')
+    install_embedded_tiktok(page)
+    assert page.evaluate("window.__accessibleFollowState()") is True
+    # The icon on the avatar has no words: the state stays unknown.
+    page.set_content('''<article><video id="active" style="width:600px;height:400px"></video>
+        <button data-e2e="feed-follow" style="width:40px;height:40px"><svg></svg></button></article>''')
+    install_embedded_tiktok(page)
+    assert page.evaluate("window.__accessibleFollowState()") is None
+
+
+def test_tiktok_follow_ignores_a_seguir_button_of_another_account(page):
+    page.set_content("""<article><video id="active" style="width:600px;height:400px"></video>
+        <a href="https://www.tiktok.com/@ana">@ana</a></article>
+      <aside><div role="button" aria-label="Seguir @bia" style="width:80px;height:40px"
+        onclick="window.clicks=(window.clicks || 0)+1"></div></aside>""")
+    install_embedded_tiktok(page)
+    assert page.evaluate("window.__accessibleFollowState()") is None
+    assert page.evaluate("command('toggle_follow')")['ok'] is False
+    assert page.evaluate('window.clicks') is None
+
+
+def test_tiktok_follow_refuses_a_state_read_for_another_author(page):
+    page.set_content("""<article><video id="active" style="width:600px;height:400px"></video>
+      <a href="https://www.tiktok.com/@bia">@bia</a>
+      <button data-e2e="feed-follow" style="width:80px;height:40px"
+        onclick="window.clicks=(window.clicks || 0)+1"></button></article>""")
+    install_embedded_tiktok(page)
+    result = page.evaluate(
+        "command('toggle_follow', {known_follow_state: false, profile_url: 'https://www.tiktok.com/@ana'})")
+    assert result['ok'] is False
+    assert 'O vídeo mudou' in result['error']
+    assert page.evaluate('window.clicks') is None
+
+
 def test_tiktok_follow_uses_the_cinema_layout_text_button(page):
     # The current feed puts a plain "Seguir"/"Seguindo" button beside the
     # author, outside the video's own wrapper and without aria-label.

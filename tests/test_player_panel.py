@@ -179,7 +179,7 @@ def test_button_click_runs_the_same_action(host):
     host._invoke_shortcut.assert_called_once_with('next_video')
 
 
-MENU_ACTIONS = ['toggle_like', 'open_comments', 'download_video', 'toggle_favorite', 'copy_link']
+MENU_ACTIONS = ['toggle_like', 'open_comments', 'download_video', 'toggle_favorite', 'toggle_follow', 'copy_link']
 
 
 def open_menu(host, choose=None):
@@ -198,10 +198,31 @@ def open_menu(host, choose=None):
 
 
 def test_the_actions_menu_names_toggles_by_the_confirmed_state():
-    assert action_menu_items('TikTok', {'liked': True, 'favorited': False}) == [
+    assert action_menu_items('TikTok', {'liked': True, 'favorited': False, 'following': True}) == [
         ('toggle_like', 'Descurtir'), ('open_comments', 'Comentários'), ('download_video', 'Baixar vídeo'),
-        ('toggle_favorite', 'Salvar'), ('copy_link', 'Compartilhar')]
+        ('toggle_favorite', 'Salvar'), ('toggle_follow', 'Deixar de seguir'), ('copy_link', 'Compartilhar')]
     assert action_menu_items('TikTok', {})[0] == ('toggle_like', 'Curtir ou descurtir')
+
+
+@pytest.mark.parametrize('following, label', [
+    (None, 'Seguir ou deixar de seguir'), (False, 'Seguir'), (True, 'Deixar de seguir')])
+def test_the_follow_item_says_what_choosing_it_will_do(following, label):
+    assert ('toggle_follow', label) in action_menu_items('TikTok', {'following': following})
+
+
+@pytest.mark.parametrize('platform', ['Instagram', 'YouTube', 'Kwai'])
+def test_following_is_offered_only_where_the_change_is_confirmed(platform):
+    assert 'toggle_follow' not in dict(action_menu_items(platform, {}))
+
+
+def test_a_follow_state_the_page_shows_names_the_item_and_a_new_video_forgets_it(host):
+    host._active_name = 'TikTok'
+    host._player_states_read('TikTok', {'following': True})
+    assert host.platform_data['TikTok']['following'] is True
+    data = host.platform_data['TikTok']
+    data['link'] = 'https://www.tiktok.com/@bia/video/2'
+    apply_player_result(data, 'refresh_info', {'author': '@bia'})
+    assert 'following' not in data
 
 
 @pytest.mark.parametrize('index, action', list(enumerate(MENU_ACTIONS)))

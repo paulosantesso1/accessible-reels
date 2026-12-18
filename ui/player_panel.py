@@ -19,14 +19,20 @@ logger = get_logger()
 LOADING_TEXT = 'Carregando vídeo...'
 # Actions a platform's site has no function for; the menu leaves them out there,
 # and the shortcut keeps explaining why.
-PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite'})}
+# Following is in the menu only on TikTok, where the profile confirms the change. On
+# Instagram and YouTube undoing it was never checked against the site, and Kwai has none.
+PLAYER_UNSUPPORTED = {'Kwai': frozenset({'toggle_like', 'toggle_favorite', 'toggle_follow'}),
+                      'Instagram': frozenset({'toggle_follow'}), 'YouTube': frozenset({'toggle_follow'})}
 # What the page confirmed about the video on screen. It stops being true as soon
 # as another video takes its place; the volume belongs to the player and stays.
-VIDEO_STATE_KEYS = ('paused', 'liked', 'favorited', 'position', 'duration')
+VIDEO_STATE_KEYS = ('paused', 'liked', 'favorited', 'following', 'position', 'duration')
+# States the page can tell without a command, for the names of the buttons and of the menu.
+READ_STATE_KEYS = ('liked', 'favorited', 'paused', 'following')
 TOGGLE_LABELS = {
     'paused': {None: 'Pausar ou reproduzir', True: 'Reproduzir', False: 'Pausar'},
     'liked': {None: 'Curtir ou descurtir', True: 'Descurtir', False: 'Curtir'},
     'favorited': {None: 'Salvar ou remover dos salvos', True: 'Remover dos salvos', False: 'Salvar'},
+    'following': {None: 'Seguir ou deixar de seguir', True: 'Deixar de seguir', False: 'Seguir'},
 }
 # The Ações menu, top to bottom. A toggle names the state its label follows.
 ACTION_MENU = (
@@ -34,6 +40,7 @@ ACTION_MENU = (
     ('open_comments', 'Comentários'),
     ('download_video', 'Baixar vídeo'),
     ('toggle_favorite', 'favorited'),
+    ('toggle_follow', 'following'),
     ('copy_link', 'Compartilhar'),
 )
 # Offered only while a live stream is on screen: a common video has no chat.
@@ -599,22 +606,26 @@ class PlayerPanelMixin:
         # A like or a save only changes through the app, so known ones are kept.
         # Playback also changes by itself (the video ends, the page pauses it).
         if control is not None and control is getattr(self, 'actions_button', None):
-            wanted = [label for action, label in ACTION_MENU
-                      if label in TOGGLE_LABELS and action not in PLAYER_UNSUPPORTED.get(name, ())]
+            # Following is left out: with only the icon on the avatar, asking again tells nothing.
+            wanted = [label for action, label in ACTION_MENU if label in TOGGLE_LABELS
+                      and label != 'following' and action not in PLAYER_UNSUPPORTED.get(name, ())]
             if all(isinstance(data.get(key), bool) for key in wanted):
                 return
         # Outside the command queue, like the position: it must not hold a shortcut back.
-        client.read_position(lambda result, name=name: self._player_states_read(name, result))
+        client.read_position(lambda result, name=name, link=data.get('link'):
+                             self._player_states_read(name, result, link))
 
-    def _player_states_read(self, name, result):
+    def _player_states_read(self, name, result, link=None):
         if self._closing_app or name not in self.platform_data or not isinstance(result, dict):
             return
         data = self.platform_data[name]
-        before = tuple(data.get(key) for key in ('liked', 'favorited', 'paused'))
-        for key in ('liked', 'favorited', 'paused'):
+        if link != data.get('link'):
+            return  # Read for the video before: it says nothing about this one.
+        before = tuple(data.get(key) for key in READ_STATE_KEYS)
+        for key in READ_STATE_KEYS:
             if isinstance(result.get(key), bool):
                 data[key] = result[key]
-        if name == self._active_name and before != tuple(data.get(key) for key in ('liked', 'favorited', 'paused')):
+        if name == self._active_name and before != tuple(data.get(key) for key in READ_STATE_KEYS):
             self._render_player()
 
     def _build_hidden_page(self):

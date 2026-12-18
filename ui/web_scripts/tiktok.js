@@ -411,6 +411,15 @@
     return null;
   }
 
+  function sameProfile(first, second) {
+    try {
+      const path = value => decodeURIComponent(new URL(value, location.href).pathname).replace(/\/+$/, "").toLowerCase();
+      return path(first) === path(second);
+    } catch (_) {
+      return null;
+    }
+  }
+
   function isExpectedProfile(expectedProfileUrl) {
     try {
       const expected = new URL(expectedProfileUrl);
@@ -1274,6 +1283,24 @@
     "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]",
     "[role=button][aria-label*='seguindo' i]", "[role=button][aria-label*='following' i]"
   ];
+  // The author's follow button. Away from the video only TikTok's own names are
+  // trusted: a button merely labelled "Seguir" there may belong to a suggested
+  // account or to someone in the comments.
+  function feedFollowButton() {
+    const video = activeVideo();
+    if (!video) return null;
+    for (const ancestor of ancestorsFor(video)) {
+      for (const selector of FEED_FOLLOW_SELECTORS) {
+        const match = [...ancestor.querySelectorAll(selector)].find(visible);
+        if (match) return match.closest("button, [role=button]") || match;
+      }
+    }
+    for (const selector of FEED_FOLLOW_SELECTORS.filter(item => item.includes("data-e2e"))) {
+      const match = [...document.querySelectorAll(selector)].find(visible);
+      if (match) return match.closest("button, [role=button]") || match;
+    }
+    return null;
+  }
   const LIKE_SELECTORS = [
     "[data-e2e=like-button]", "[data-e2e=like-icon]", "[data-e2e=browse-like-icon]",
     "[role=button][aria-label*='curtir' i]", "[role=button][aria-label*='like' i]",
@@ -2156,7 +2183,11 @@
       const info = snapshot();
       if (!info.profile_url) throw new Error("Não foi possível identificar o autor para conferir o seguimento.");
       if (activeVideo() !== video) throw new Error("O vídeo mudou. Repita a ação no vídeo atual.");
-      let button = findNearVideo(FEED_FOLLOW_SELECTORS);
+      // A state read on the profile belongs to that profile's author only.
+      if (argument?.profile_url && sameProfile(argument.profile_url, info.profile_url) === false) {
+        throw new Error("O vídeo mudou. Escolha Seguir de novo no vídeo atual.");
+      }
+      let button = feedFollowButton();
       if (!button) {
         for (const ancestor of ancestorsFor(video)) {
           button = [...ancestor.querySelectorAll("button, [role=button]")].find(element => {
@@ -2395,6 +2426,9 @@
   globalThis.__accessibleFavoriteState = () =>
     readState(findNearVideo(FAVORITE_SELECTORS), /remover dos favoritos|remove from favorites|unfavorite/i,
       /adicionar aos favoritos|favoritar|favorite/i);
+  // The same button "Seguir" would click, read only when it says its state in words
+  // ("Seguir", "Seguindo"): the icon on the avatar tells nothing.
+  globalThis.__accessibleFollowState = () => followState(feedFollowButton());
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.type !== "accessible-reels-command") return false;
     execute(message.action, message.argument)
