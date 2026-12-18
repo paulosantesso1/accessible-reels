@@ -49,12 +49,17 @@ def play(kind: str) -> None:
         pass
 
 
-def popup_menu_sound(frame, chose: bool) -> None:
-    """Sound for a popup menu that returned: its choice is not a frame command."""
+def stop_menu_back_sound(frame) -> None:
+    """Silence the back sound a closing menu scheduled: it was not left with Esc."""
     timer = getattr(frame, '_menu_back_timer', None)
     if timer is not None:
         timer.Stop()
         frame._menu_back_timer = None
+
+
+def popup_menu_sound(frame, chose: bool) -> None:
+    """Sound for a popup menu that returned: its choice is not a frame command."""
+    stop_menu_back_sound(frame)
     play('confirmar' if chose else 'voltar')
 
 

@@ -1411,6 +1411,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _activation_changed(self, event):
         active = event.GetActive()
         self._sync_system_hotkeys(active)
+        self._actions_menu_activation(active)
         if active:
             self._restore_offscreen_position()
             # The embedded page can be suspended by the browser engine while

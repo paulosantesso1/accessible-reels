@@ -716,3 +716,72 @@ def test_news_from_the_tabs_waits_for_the_tab_name():
     frame.player_tabs.HasFocus.return_value = True
     MainFrame._tab_news(frame, 'Carregando...')
     frame.status.assert_called_once_with('Carregando...', interrupt=False)
+
+
+def reopen_on_return(host):
+    """Bring the window back with the focus on Ações; return the mock that reopens the menu."""
+    with patch('ui.player_panel.wx.CallLater', side_effect=lambda ms, f, *a: f(*a)), \
+         patch.object(host, 'IsActive', return_value=True), \
+         patch.object(host.actions_button, 'IsShownOnScreen', return_value=True), \
+         patch('ui.player_panel.wx.Window.FindFocus', return_value=host.actions_button), \
+         patch.object(host, '_open_actions_menu') as reopen:
+        host._actions_menu_activation(True)
+    return reopen
+
+
+def test_a_window_switch_keeps_the_actions_menu_until_the_window_returns(host):
+    with patch.object(host, '_window_in_front', return_value=False), \
+         patch('ui.player_panel.alt_held', return_value=False), \
+         patch('ui.player_panel.popup_menu_sound') as sound:
+        host._menu_back_timer = closing = Mock()
+        open_menu(host)
+    sound.assert_not_called()
+    closing.Stop.assert_called_once_with()
+    host._actions_menu_activation(False)
+    reopen_on_return(host).assert_called_once_with()
+    assert host._actions_menu_left is False
+
+
+def test_the_alt_of_alt_tab_closing_the_menu_still_brings_it_back(host):
+    # Alt closes the menu while this window is still in front; the switch comes after.
+    with patch.object(host, '_window_in_front', return_value=True), \
+         patch('ui.player_panel.alt_held', return_value=True), \
+         patch('ui.player_panel.wx.CallLater') as later, \
+         patch('ui.player_panel.popup_menu_sound') as sound:
+        open_menu(host)
+    sound.assert_not_called()
+    later.assert_called_once()
+    host._actions_menu_activation(False)
+    reopen_on_return(host).assert_called_once_with()
+
+
+def test_alt_without_a_window_switch_leaves_the_menu_closed(host):
+    with patch.object(host, '_window_in_front', return_value=True), \
+         patch('ui.player_panel.alt_held', return_value=True), \
+         patch('ui.player_panel.wx.CallLater'):
+        open_menu(host)
+    with patch('ui.player_panel.alt_held', return_value=False), \
+         patch('ui.player_panel.wx.CallLater', side_effect=lambda ms, f, *a: f(*a)):
+        host._wait_for_alt_release(400)
+    assert host._actions_menu_left is False
+    reopen_on_return(host).assert_not_called()
+
+
+def test_esc_closes_the_actions_menu_for_good(host):
+    with patch.object(host, '_window_in_front', return_value=True), \
+         patch('ui.player_panel.alt_held', return_value=False), \
+         patch('ui.player_panel.popup_menu_sound') as sound:
+        open_menu(host)
+    sound.assert_called_once_with(host, False)
+    host._actions_menu_activation(False)
+    reopen_on_return(host).assert_not_called()
+
+
+def test_the_menu_does_not_come_back_where_the_focus_moved(host):
+    host._actions_menu_left = True
+    with patch.object(host, 'IsActive', return_value=True), \
+         patch('ui.player_panel.wx.Window.FindFocus', return_value=host.next_button), \
+         patch.object(host, '_open_actions_menu') as reopen:
+        host._reopen_actions_menu()
+    reopen.assert_not_called()
+    assert host._actions_menu_left is False
