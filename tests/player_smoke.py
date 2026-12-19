@@ -15,7 +15,7 @@ import wx
 
 from ui.app_frame import MainFrame
 
-ROLE_LINK, ROLE_BUTTON, ROLE_SLIDER = 30, 43, 51
+ROLE_BUTTON, ROLE_SLIDER = 43, 51
 ACC_NAME, ACC_VALUE, ACC_ROLE = -5003, -5004, -5006
 WM_INITMENUPOPUP = 0x0117
 WM_KEYDOWN, MN_GETHMENU, MF_BYPOSITION, MF_HILITE = 0x0100, 0x01E1, 0x0400, 0x0080
@@ -108,11 +108,11 @@ def main():
             assert frame.activities.GetSelection() == 0
             assert wx.Window.FindFocus() is frame.description_link
             assert frame.description_link.GetLabel() == 'Carregando vídeo...'
-            assert exposed(frame.description_link, ACC_ROLE, 1) == ROLE_LINK
+            assert exposed(frame.description_link, ACC_ROLE, 1) == ROLE_BUTTON
             frame._result('TikTok', 'refresh_info', None, {
                 'ok': True, 'author': '@ana', 'description': 'Gato tocando piano & violão',
                 'link': 'https://www.tiktok.com/@ana/video/1'})
-            assert frame.description_link.GetLabel() == 'Gato tocando piano & violão'
+            assert frame.description_link.GetLabelText() == 'Gato tocando piano & violão'
             # The name a screen reader gets, not only what wx stores.
             assert exposed(frame.description_link, ACC_NAME, 1) == 'Gato tocando piano & violão'
             assert frame.author_link.GetLabel() == '@ana'

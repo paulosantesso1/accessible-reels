@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import ctypes
 import re
+import unicodedata
 from ctypes import wintypes
 
 import wx
-import wx.adv
 
 from app_logging import get_logger
 from ui.shortcuts import SEEK_SECONDS, display_shortcut
@@ -138,17 +138,24 @@ def wrapped_lines(text_width, width):
     return min(-(-int(text_width * 1.15) // int(width)), MAX_DESCRIPTION_LINES)
 
 
+# Joiners keep emoji sequences such as families and flags whole.
+KEPT_FORMAT_CHARACTERS = {'\u200c', '\u200d'}
+
+
 def one_line(text, fallback):
-    return ' '.join(str(text or '').split()) or fallback
+    """The text on one line, without the characters nothing can read.
 
-
-def native_link_markup(text):
-    """The native link's own text for a label, with nothing it would parse.
-
-    The control reads '<a' and '</a>' as markup, so a description holding them
-    would cut its own link short.
+    Networks pad some names with unassigned or invisible characters (TikTok's feed
+    showed an author as '@' and a row of U+FFF4), and the screen reader then read the
+    field as blank. A text left with only punctuation tells nothing and uses the fallback.
     """
-    return '<A HREF="about:blank">' + re.sub(r'<(?=/?a\b)', '‹', text, flags=re.IGNORECASE) + '</A>'
+    readable = ''.join(character for character in str(text or '')
+                       if unicodedata.category(character) not in ('Cn', 'Co', 'Cs', 'Cc', 'Cf')
+                       or character in KEPT_FORMAT_CHARACTERS or character.isspace())
+    readable = ' '.join(readable.split())
+    if not any(unicodedata.category(character)[0] in 'LNS' for character in readable):
+        return fallback
+    return readable
 
 
 def description_text(description):
@@ -299,11 +306,17 @@ class PlayerPanelMixin:
             control.Bind(wx.EVT_BUTTON, lambda event, c=control: self._player_invoke(c))
             return add(control, action, parent_sizer)
 
-        def link(parent, action, parent_sizer):
-            # The URL is never opened: the click runs the app action instead.
-            control = wx.adv.HyperlinkCtrl(parent, label=LOADING_TEXT, url='about:blank',
-                                           style=wx.adv.HL_ALIGN_LEFT | wx.BORDER_NONE)
-            control.Bind(wx.adv.EVT_HYPERLINK, lambda event, c=control: self._player_invoke(c))
+        def text_button(parent, action, parent_sizer):
+            # The description and the author, as plain buttons named by their text.
+            # A native link read some of them as blank and was announced as a link;
+            # a button keeps the click (comments, the author's profile) and reads its text.
+            control = wx.Button(parent, label=LOADING_TEXT, style=wx.BU_LEFT)
+            if wx.Platform == '__WXMSW__':
+                # BS_MULTILINE: a long description wraps instead of being cut.
+                handle = control.GetHandle()
+                user32 = ctypes.windll.user32
+                user32.SetWindowLongW(handle, -16, user32.GetWindowLongW(handle, -16) | 0x2000)
+            control.Bind(wx.EVT_BUTTON, lambda event, c=control: self._player_invoke(c))
             return add(control, action, parent_sizer)
 
         def slider(parent, name, kind, parent_sizer):
@@ -331,8 +344,8 @@ class PlayerPanelMixin:
         # "Vídeo" or "Reprodução" on every move between the two groups, and
         # each control's own name already tells what it does.
         video = wx.BoxSizer(wx.VERTICAL)
-        self.description_link = link(page, 'open_comments', video)
-        self.author_link = link(page, 'open_profile', video)
+        self.description_link = text_button(page, 'open_comments', video)
+        self.author_link = text_button(page, 'open_profile', video)
         sizer.Add(video, 0, wx.EXPAND | wx.ALL, 4)
         self.player_focus_target = self.description_link
 
@@ -531,8 +544,7 @@ class PlayerPanelMixin:
                 return bool(refusal)
             # Native navigation would move the focus sideways; only Up and Down do.
             return True
-        if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) or (
-                key == wx.WXK_SPACE and isinstance(focused, wx.adv.HyperlinkCtrl)):
+        if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
             self._player_invoke(focused)
             return True
         return False
@@ -583,22 +595,16 @@ class PlayerPanelMixin:
             control.SetLabel(label)
 
     def _set_player_text(self, control, text):
-        if control.GetLabel() == text:
+        # SetLabelText, not SetLabel: an '&' in a description is text, not an access key.
+        if control.GetLabelText() == text:
             return
-        control.SetLabel(text)
-        if wx.Platform == '__WXMSW__':
-            # wx doubles every '&' for the native link, and the screen reader
-            # would read "&&". Turn prefixes off and write the text as it is.
-            user32 = ctypes.windll.user32
-            handle = control.GetHandle()
-            user32.SetWindowLongW(handle, -16, user32.GetWindowLongW(handle, -16) | 0x0004)  # LWS_NOPREFIX
-            user32.SetWindowTextW(handle, native_link_markup(text))
-        # The native link wraps only inside the height it is given.
+        control.SetLabelText(text)
+        # The button wraps its text only inside the height it is given.
         width = max(control.GetParent().GetClientSize().width - 24, 200)
         dc = wx.ClientDC(control)
         dc.SetFont(control.GetFont())
         lines = wrapped_lines(dc.GetTextExtent(text)[0], width)
-        control.SetMinSize((-1, lines * (dc.GetCharHeight() + 2)))
+        control.SetMinSize((-1, lines * (dc.GetCharHeight() + 2) + 10))
         self.player_page.Layout()
 
     def _set_player_slider(self, slider, value, maximum, text):

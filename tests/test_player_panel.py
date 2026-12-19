@@ -4,11 +4,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 import wx
-import wx.adv
 
 from ui.app_frame import MainFrame
 from ui.player_panel import (LOADING_TEXT, PlayerPanelMixin, action_menu_items, apply_player_result, author_text,
-                             description_text, native_link_markup, progress_text, toggle_label, volume_text)
+                             description_text, progress_text, toggle_label, volume_text)
 
 
 def test_button_names_follow_the_confirmed_state():
@@ -46,9 +45,23 @@ def test_progress_is_told_in_words(position, duration, expected):
     assert progress_text(position, duration) == expected
 
 
-def test_native_link_text_keeps_ampersands_and_cannot_close_its_own_link():
-    assert native_link_markup('Tom & Jerry') == '<A HREF="about:blank">Tom & Jerry</A>'
-    assert native_link_markup('a </a> <A href="x">b <3') == '<A HREF="about:blank">a ‹/a> ‹A href="x">b <3</A>'
+@pytest.mark.parametrize('text, expected', [
+    # December 2026: TikTok's feed showed an author as '@' and a row of U+FFF4.
+    ('@\ufff4 \ufff4 \ufff4:\ufff4', 'Não identificado'),
+    ('@ana\u200b', '@ana'),
+])
+def test_author_without_readable_characters_is_not_left_blank(text, expected):
+    assert author_text(text) == expected
+
+
+@pytest.mark.parametrize('text, expected', [
+    ('linha um\nlinha dois', 'linha um linha dois'),
+    ('😂😂', '😂😂'),
+    ('👨\u200d👩\u200d👧 família', '👨\u200d👩\u200d👧 família'),
+    ('\ufff4 \u200b', 'Sem descrição disponível.'),
+])
+def test_description_keeps_what_can_be_read(text, expected):
+    assert description_text(text) == expected
 
 
 def test_volume_is_told_as_a_percentage_or_as_unknown():
@@ -158,8 +171,9 @@ def test_controls_come_in_the_order_of_the_spec(host):
         'Ações',
     ]
     assert host.player_focus_target is host.description_link
-    assert isinstance(host.description_link, wx.adv.HyperlinkCtrl)
-    assert isinstance(host.author_link, wx.adv.HyperlinkCtrl)
+    # Buttons, not links: a native link read some descriptions as blank.
+    assert type(host.description_link) is wx.Button
+    assert type(host.author_link) is wx.Button
 
 
 @pytest.mark.parametrize('attribute, action', [
@@ -246,10 +260,17 @@ def test_leaving_the_menu_with_esc_runs_nothing(host):
     host._invoke_shortcut.assert_not_called()
 
 
-def test_space_activates_a_link_but_is_left_to_native_buttons(host):
-    assert host._player_key(key_event(wx.WXK_SPACE), host.author_link) is True
-    host._invoke_shortcut.assert_called_once_with('open_profile')
+def test_space_is_left_to_the_native_buttons(host):
+    # The button's own click runs the action, once.
+    assert host._player_key(key_event(wx.WXK_SPACE), host.author_link) is False
     assert host._player_key(key_event(wx.WXK_SPACE), host.actions_button) is False
+    host._invoke_shortcut.assert_not_called()
+
+
+def test_an_ampersand_in_a_description_is_text_not_an_access_key(host):
+    host._set_player_text(host.description_link, 'Tom & Jerry')
+    assert host.description_link.GetLabelText() == 'Tom & Jerry'
+    assert host.description_link.GetLabel() == 'Tom && Jerry'
 
 
 @pytest.mark.parametrize('slider, key, action', [
