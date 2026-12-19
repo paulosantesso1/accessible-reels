@@ -32,15 +32,20 @@ def merge_search_results(current, additional, limit=50):
     return tuple(merged.values())
 
 
-def search_done_message(total, added=None):
-    """What to say when the list opens; `added` is given after loading more."""
+def search_done_message(total, added=None, profile=False):
+    """What to say when the list opens; `added` is given after loading more.
+
+    A profile's videos are listed the same way, but nothing was searched for.
+    """
+    one, many = ('vídeo', 'vídeos') if profile else ('resultado', 'resultados')
     if added is not None:
         if not added:
-            return f'Nenhum resultado novo. A lista continua com {total}.'
-        new = '1 resultado novo' if added == 1 else f'{added} resultados novos'
+            return f'Nenhum {one} novo. A lista continua com {total}.'
+        new = f'1 {one} novo' if added == 1 else f'{added} {many} novos'
         return f'{new} no fim da lista. Total: {total}.'
-    count = '1 resultado' if total == 1 else f'{total} resultados'
-    return f'Pesquisa concluída. {count}. Use as setas para escolher e Enter para abrir.'
+    count = f'1 {one}' if total == 1 else f'{total} {many}'
+    done = 'Vídeos do perfil carregados' if profile else 'Pesquisa concluída'
+    return f'{done}. {count}. Use as setas para escolher e Enter para abrir.'
 
 
 SEARCH_HELP = ('Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. '
@@ -48,16 +53,19 @@ SEARCH_HELP = ('Seta para baixo entra nos resultados. Use as setas para escolher
 TAB_LIST_HELP = ('Seta para baixo entra na lista e seta para cima volta às guias. Enter abre o vídeo. '
                  'No vídeo, Esc volta à lista; na lista, Esc volta ao feed.')
 LIST_NAMES = {'liked': 'Vídeos curtidos', 'favorites': 'Vídeos favoritos'}
+# A profile's videos open on the search screen, read like a search.
+PROFILE_LIST_NAME = 'Vídeos do perfil'
 
 
 class SearchPanelMixin:
     def _name_results(self, kind=None):
         """The same list shows a search or the account's videos; its name says which."""
-        name = LIST_NAMES.get(kind, 'Resultados da pesquisa')
+        name = PROFILE_LIST_NAME if kind == 'profile' else LIST_NAMES.get(kind, 'Resultados da pesquisa')
         if self.results_list.GetName() != name:
             self.results_list.SetName(name)
-        # Liked and saved videos are loaded, not searched for.
-        progress = f'Carregando {name[0].lower()}{name[1:]}' if kind in LIST_NAMES else 'Pesquisa em andamento'
+        # Liked, saved and a profile's videos are loaded, not searched for.
+        loaded = kind in LIST_NAMES or kind == 'profile'
+        progress = f'Carregando {name[0].lower()}{name[1:]}' if loaded else 'Pesquisa em andamento'
         self.search_progress_label.SetLabel(f'{progress}...')
         self.results_list.Show(kind not in LIST_NAMES or getattr(self, '_list_kind', None) is not None)
         self.search_progress_label.SetName(progress)
@@ -177,9 +185,12 @@ class SearchPanelMixin:
         first = not shown
         if first and self._give_up_unopened_list(name):
             return
+        profile = bool(data.get('profile_list'))
+        many = 'vídeos' if profile else 'resultados'
         if first and not finished and len(results) < SEARCH_FIRST_BATCH and not (
                 results and time.monotonic() - worker.created >= SEARCH_FIRST_WAIT):
-            self.SetStatusText(f'Pesquisando no {name}: {len(results)} resultados...')
+            self.SetStatusText(f'Carregando o perfil no {name}: {len(results)} vídeos...' if profile
+                               else f'Pesquisando no {name}: {len(results)} resultados...')
             return
         if not results:
             self._search_found_nothing(name)
@@ -197,12 +208,13 @@ class SearchPanelMixin:
         if first or finished:
             self._set_search_loading(False)
         if finished:
-            self._list_news(name, search_done_message(len(results), None if first else len(results) - worker.shown))
+            self._list_news(name, search_done_message(
+                len(results), None if first else len(results) - worker.shown, profile=profile))
         elif first:
-            self.status(f'{len(results)} primeiros resultados. O restante carrega sozinho. '
+            self.status(f'{len(results)} primeiros {many}. O restante carrega sozinho. '
                         'Use as setas para escolher e Enter para abrir.')
         else:
-            self.SetStatusText(f'Carregando resultados: {len(results)}...')
+            self.SetStatusText(f'Carregando {many}: {len(results)}...')
 
     def _search_error(self, worker, name, message):
         if worker is not self._library_worker or self._closing_app:
@@ -215,7 +227,8 @@ class SearchPanelMixin:
                 self._search_found_nothing(name)
             return
         self._set_search_loading(False)
-        self._list_news(name, f'Não foi possível carregar o restante da lista. {total} resultados disponíveis.')
+        many = 'vídeos' if self.platform_data.get(name, {}).get('profile_list') else 'resultados'
+        self._list_news(name, f'Não foi possível carregar o restante da lista. {total} {many} disponíveis.')
 
     def _search_found_nothing(self, name):
         """Search on the visible page instead: there F6 reaches a login or a check."""
@@ -228,8 +241,10 @@ class SearchPanelMixin:
     def _search_on_page(self, name, url):
         client = self.clients[name]
         client.set_active(True)
-        client.navigate(url, lambda: self.dispatch('collect_search_results') if name == self._active_name else None,
-                        quiet=True)
+        # A profile's grid needs more scrolling before it is read to its end.
+        argument = 'profile' if self.platform_data.get(name, {}).get('profile_list') else None
+        client.navigate(url, lambda: self.dispatch('collect_search_results', argument)
+                        if name == self._active_name else None, quiet=True)
 
     def load_more_results(self, event=None):
         """Add another batch to the end of the list, going on from the open page."""

@@ -133,6 +133,22 @@ def test_done_messages_count_the_results():
     assert search_done_message(12, 0) == 'Nenhum resultado novo. A lista continua com 12.'
 
 
+def test_done_messages_of_a_profile_count_its_videos():
+    assert search_done_message(1, profile=True).startswith('Vídeos do perfil carregados. 1 vídeo.')
+    assert search_done_message(30, profile=True).startswith('Vídeos do perfil carregados. 30 vídeos.')
+    assert search_done_message(40, 10, profile=True) == '10 vídeos novos no fim da lista. Total: 40.'
+    assert search_done_message(40, 0, profile=True) == 'Nenhum vídeo novo. A lista continua com 40.'
+
+
+def test_a_profile_list_is_named_for_the_profile():
+    frame = Mock(_list_kind=None)
+    frame.results_list.GetName.return_value = 'Resultados da pesquisa'
+    SearchPanelMixin._name_results(frame, 'profile')
+    frame.results_list.SetName.assert_called_once_with('Vídeos do perfil')
+    frame.search_progress_label.SetLabel.assert_called_once_with('Carregando vídeos do perfil...')
+    frame.results_list.Show.assert_called_once_with(True)
+
+
 def test_enter_announces_the_search_before_the_page_loads():
     frame = Mock(_active_name='TikTok', platform_data={'TikTok': {}}, clients={'TikTok': Mock(pending=None)})
     frame.query_field.GetValue.return_value = ' gatos '

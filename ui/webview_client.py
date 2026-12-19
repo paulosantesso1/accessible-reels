@@ -34,7 +34,9 @@ logger = get_logger()
 # Commands the app starts by itself right after a page loads. If the platform
 # immediately re-navigates to the same page, they are simply run again on the
 # new document instead of being reported to the user as a failure.
-AUTOMATIC_ACTIONS = {'play', 'refresh_info'}
+# Post-load steps the app runs by itself. A profile or search page that the site
+# loads again at the same address would otherwise cancel reading its videos.
+AUTOMATIC_ACTIONS = {'play', 'refresh_info', 'collect_search_results'}
 MAX_AUTOMATIC_REARMS = 2
 # A load error saying the navigation was "aborted" only means that another
 # navigation replaced it. It is a failure only if no page loads afterwards.

@@ -430,6 +430,23 @@ def test_same_page_renavigation_reruns_play_silently():
     assert client._rearms == 1
 
 
+def test_profile_loaded_again_by_the_site_still_lists_its_videos():
+    # December 2026: TikTok loads a profile a second time at the same address
+    # right after it opens, while the app is already reading its videos.
+    profile = 'https://www.tiktok.com/@tvglobo'
+    client = make_client()
+    client.target_url = profile
+    client.view.GetCurrentURL.return_value = profile
+    callback, collect = Mock(), Mock()
+    client._last_after_load = collect
+    client.pending = {'callback': callback, 'timer': Mock(), 'action': 'collect_search_results'}
+    with patch('ui.webview_client.wx.CallAfter') as deferred:
+        client._navigating(navigating_event(profile))
+    deferred.call_args.args[0]()
+    assert callback.call_args.args[0] == {'ok': False, 'ignored': True}
+    assert client.after_load is collect
+
+
 def test_same_page_renavigation_during_refresh_is_silent():
     client = make_client()
     client.target_url = VIDEO

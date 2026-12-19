@@ -641,7 +641,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self._set_search_loading(False)
             data.update(library=kind, results=results,
                         result_index=data.get('library_positions', {}).get(kind, 0))
-        for key in ('search_url', 'opening_profile', 'library_unconfirmed'):
+        for key in ('search_url', 'profile_list', 'library_unconfirmed'):
             data.pop(key, None)
         data.update(player_tab=kind, is_list_mode=False)
         # The video on screen stops, as when the list is opened.
@@ -657,7 +657,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         data['results'] = ()
         data['result_index'] = 0
         data['is_list_mode'] = False
-        for key in ('search_url', 'opening_profile', 'library', 'library_unconfirmed'):
+        for key in ('search_url', 'profile_list', 'library', 'library_unconfirmed'):
             data.pop(key, None)
         self._restore_fields()
         self._show_list_screen(data.get('player_tab'))
@@ -1920,7 +1920,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if results != self._results:
             self._results = results
             self.results_list.Set([item.label for item in self._results])
-        self._name_results(data.get('library') or (None if results else data.get('player_tab')))
+        self._name_results(data.get('library') or ('profile' if data.get('profile_list') else
+                                                   None if results else data.get('player_tab')))
         if self._results:
             self.results_list.SetSelection(max(0, min(data.get('result_index', 0), len(self._results) - 1)))
         load_more = getattr(self, 'load_more_button', None)
@@ -1930,7 +1931,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _platform_error(self, platform, message):
         logger.warning('Platform error: platform=%s message=%s', platform, message)
         data = self.platform_data.get(platform, {})
-        data.pop('opening_profile', None)
+        if not data.get('results'):
+            # A profile that never listed anything is not the list on screen.
+            data.pop('profile_list', None)
         self._set_search_loading(False)
         self._player_load_failed(platform)
         if platform == self._active_name:
@@ -2002,7 +2005,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._restore_fields()
         self._show_list_screen(kind)
         self.results_list.SetFocus()
-        items = f'vídeos {LIBRARY_NAMES[kind]}' if kind in LIBRARY_NAMES else 'resultados'
+        items = (f'vídeos {LIBRARY_NAMES[kind]}' if kind in LIBRARY_NAMES
+                 else 'vídeos do perfil' if data.get('profile_list') else 'resultados')
         self.status(f'{len(self._results)} {items}. Enter abre; {self._feed_shortcut()} volta ao feed.')
 
     def reload(self, event=None):
@@ -2159,22 +2163,25 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if not profile_url:
                 self.status('Perfil não encontrado para o vídeo atual.')
                 return
-            self.platform_data[name]['results'] = ()
-            self.platform_data[name]['result_index'] = 0
-            self.platform_data[name].pop('search_url', None)
-            # A profile grid is ordered by the network itself: pinned posts
-            # first, then newest to oldest.  Open that sequence as a list.
-            self.platform_data[name]['opening_profile'] = True
-            self.platform_data[name]['is_list_mode'] = False
-            self._reset_player_video(name)
-            self._restore_fields()
+            data = self.platform_data[name]
+            for key in ('library', 'player_tab'):
+                data.pop(key, None)
             self._cancel_library()
-            client.set_active(True)
-            client.navigate(profile_url, lambda: self.dispatch('collect_search_results', 'profile') if name == self._active_name else None, quiet=True)
-            self.status(f'Carregando perfil no {name}...')
+            # The profile's grid is read like a search, on a hidden page, and opens as
+            # a list in the network's own order: pinned posts first, then newest to
+            # oldest. Nothing plays until the person picks a video from it.
+            data.update(results=(), result_index=0, search_url=profile_url, profile_list=True,
+                        is_list_mode=False, instagram_search_fallbacks=[])
+            self._restore_fields()
+            client.set_active(False)
+            self._show_list_screen()
+            self.results_list.SetFocus()
+            if not self._start_search_worker(name, profile_url):
+                self._search_on_page(name, profile_url)
             self._set_search_loading(True)
+            self.status(f'Carregando os vídeos do perfil no {name}. A lista abre quando eles chegarem.')
             return
-            
+
         is_list_mode = self.platform_data.get(name, {}).get('is_list_mode', False)
         if (not is_list_mode and not client.active and self._results
                 and action in ('next_video', 'previous_video')):
@@ -2545,19 +2552,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             self.focus_controls()
             return
         elif action == 'collect_search_results' and active:
-            opening_profile = data.pop('opening_profile', False)
-            if opening_profile and self._results:
-                # The first profile card is the pinned video when one exists;
-                # otherwise it is the most recent post.  List navigation then
-                # advances through the remaining cards in visual order.
-                data['result_index'] = 0
-                data['is_list_mode'] = True
-                self._set_search_loading(False)
-                self.results_list.SetSelection(0)
-                self.open_result()
-                return
-            if opening_profile:
-                data['is_list_mode'] = False
+            profile = data.get('profile_list', False)
+            if profile and not self._results:
+                # The page stays active: F6 reaches a login the profile may ask for.
                 self._set_search_loading(False)
                 self._focus_query()
                 message = 'Nenhum vídeo foi encontrado neste perfil. Verifique se a plataforma pede login (F6).'
@@ -2570,7 +2567,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                 if self._results:
                     self.results_list.SetFocus()
                     play_sound('lista')
-                    message = search_done_message(len(self._results))
+                    message = search_done_message(len(self._results), profile=profile)
                 else:
                     self._focus_query()
                     message = 'Nenhum vídeo encontrado. Verifique sua pesquisa ou se a plataforma pede login (F6).'
@@ -2705,7 +2702,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if self.clients[name].pending:
             self.status('Aguarde o comando anterior.')
             return
-        for key in ('opening_profile', 'library', 'player_tab'):
+        for key in ('profile_list', 'library', 'player_tab'):
             self.platform_data[name].pop(key, None)
         self._cancel_library()
         if name == 'TikTok':
@@ -2755,10 +2752,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def open_result(self, event=None):
         index = self.results_list.GetSelection()
         if not 0 <= index < len(self._results):
-            if getattr(self, '_list_kind', None) is None:
-                self.status('Selecione um resultado da pesquisa.')
-            elif getattr(self, '_search_loading', False) is True:
+            if getattr(self, '_search_loading', False) is True:
                 self.status('A lista ainda está carregando.')
+            elif getattr(self, '_list_kind', None) is None:
+                self.status('Selecione um resultado da pesquisa.')
             else:
                 self.status('A lista está vazia.')
             return
