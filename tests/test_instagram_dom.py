@@ -387,9 +387,14 @@ def test_instagram_comments_and_explicit_post(page):
     }''', result["comments"][0]["id"])
     reply = {"text": "Comentário fictício", "replyTo": result["comments"][0]["id"],
              "replyText": result["comments"][0]["text"]}
-    assert command(page, "post_comment", reply)["ok"] is True
+    # This Responder does not write the author's mention: the field is still the
+    # one for new comments, and publishing there would not answer the comment.
+    result = command(page, "post_comment", reply)
+    assert result["ok"] is False
+    assert "caixa de resposta" in result["error"]
     assert "reply" in page.evaluate("window.igClicks")
-    assert "Publicar" in page.evaluate("window.igClicks")
+    assert "Publicar" not in page.evaluate("window.igClicks")
+    assert page.evaluate("window.igTyped") is None
     assert not page.locator('[role="dialog"]').is_visible()
 
 
@@ -654,3 +659,125 @@ def test_instagram_failed_reply_removes_only_the_mention_so_the_next_comment_wor
     assert page.evaluate("document.querySelector('input').value") == ""
     page.evaluate("window.restoreSend()")
     assert command(page, "post_comment", {"text": "Comentário normal"}) == {"ok": True}
+
+
+INSTAGRAM_THREADED_COMMENTS = '''
+  Comentários
+  <ul>
+    <li id="ana-item"><div><a href="/ana/">ana</a><time>1 min</time><span>Comentário com resposta</span>
+      <span>3 curtidas</span><span role="button">Responder</span></div>
+      <button id="open-replies" onclick="
+        this.insertAdjacentHTML('afterend', '<ul><li><div><a href=&quot;/carla/&quot;>carla</a><time>1 h</time><span>Uma resposta</span></div></li></ul>');
+        this.textContent = 'Ocultar respostas';">Ver respostas (1)</button></li>
+    <li><div><a href="/bia/">bia</a><time>2 h</time><span>Sem respostas</span></div></li>
+  </ul>
+  <input placeholder="Adicione um comentário...">
+  <button onclick="const e=document.querySelector('input'); const row=document.createElement('div'); row.append(document.createElement('time'), document.createTextNode(e.value)); this.parentElement.append(row); e.value='';">Publicar</button>
+  <button onclick="this.parentElement.style.display='none'">Fechar</button>'''
+
+
+def test_instagram_comments_open_the_replies_and_list_them_under_their_comment(page):
+    page.evaluate("html => { document.querySelector('[role=dialog]').innerHTML = html; }", INSTAGRAM_THREADED_COMMENTS)
+    comments = command(page, "comments")["comments"]
+    # The time and the like count go to their own fields, not into the text.
+    assert [item["text"] for item in comments] == [
+        "ana: Comentário com resposta", "[Resposta] carla: Uma resposta", "bia: Sem respostas"]
+    assert (comments[0]["time"], comments[0]["likes"]) == ("1 min", "3")
+    assert page.evaluate("window.igClicks").count("open-replies") == 1
+
+
+def test_instagram_reply_finds_the_comment_after_its_time_changed(page):
+    target = command(page, "comments")["comments"][0]
+    add_instagram_reply_button(page, target["id"])
+    # "1 h" became "2 h" while the person wrote the answer.
+    page.evaluate("document.querySelector('[role=dialog] time').textContent = '2 h'")
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": target["id"], "replyText": target["text"]})
+    assert result == {"ok": True}
+
+
+def test_instagram_reply_ignores_an_id_that_now_marks_another_comment(page):
+    ana, bia = command(page, "comments")["comments"]
+    add_instagram_reply_button(page, ana["id"])
+    # Instagram rebuilt the panel and the id read before is now on another comment.
+    page.evaluate('''([a, b]) => {
+      const first = document.querySelector(`[data-accessible-reels-comment-id="${a}"]`);
+      const second = document.querySelector(`[data-accessible-reels-comment-id="${b}"]`);
+      first.setAttribute('data-accessible-reels-comment-id', b);
+      second.setAttribute('data-accessible-reels-comment-id', a);
+    }''', [ana["id"], bia["id"]])
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": ana["id"], "replyText": ana["text"]})
+    assert result == {"ok": True}
+    assert "reply" in page.evaluate("window.igClicks")
+
+
+def test_instagram_reply_does_not_answer_a_comment_that_only_starts_the_same(page):
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": "x", "replyText": "ana: Comentário"})
+    assert result["ok"] is False
+    assert "não está mais disponível" in result["error"]
+    assert page.evaluate("window.igTyped") is None
+
+
+@pytest.mark.parametrize('text, shown', [
+    # Instagram links the mention, so the text arrives in three pieces.
+    ('Oi @bia, tudo bem?', 'Oi <a href="/bia/">@bia</a>, tudo bem?'),
+    ('Que gato 😂', 'Que gato <img alt="😂" src="data:,">'),
+])
+def test_instagram_comment_is_confirmed_as_instagram_shows_it(page, text, shown):
+    page.evaluate('''shown => {
+      [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === 'Publicar').onclick = function() {
+        const row = document.createElement('div');
+        row.innerHTML = `<a href="/eu/">eu</a><time>1 min</time><span>${shown}</span>`;
+        this.parentElement.append(row);
+        document.querySelector('input').value = '';
+      };
+    }''', shown)
+    assert command(page, "post_comment", {"text": text}) == {"ok": True}
+
+
+def test_instagram_comment_is_not_confirmed_by_someone_elses_with_the_same_text(page):
+    page.evaluate('''() => {
+      document.querySelector('[role=dialog] > div span').textContent = 'Concordo';
+      // The site accepts the click and empties the field, but never lists this comment.
+      [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === 'Publicar').onclick =
+        () => { document.querySelector('input').value = ''; };
+    }''')
+    result = command(page, "post_comment", {"text": "Concordo"})
+    assert result["ok"] is False
+    assert "não foi confirmado" in result["error"]
+
+
+@pytest.mark.parametrize('counter, notice, ok, expected', [
+    ('12', '', False, 'mostra 12 comentários'),
+    ('0', '', True, 'none'),
+    ('', 'Nenhum comentário ainda. Seja o primeiro.', True, 'none'),
+    ('', 'Os comentários foram desativados.', False, 'desativados'),
+    ('', '', True, 'unknown'),
+])
+def test_instagram_empty_comments_say_why_they_are_empty(page, counter, notice, ok, expected):
+    page.evaluate('''([counter, notice]) => {
+      const dialog = document.querySelector('[role=dialog]');
+      dialog.querySelectorAll('div').forEach(row => row.remove());
+      dialog.insertAdjacentHTML('afterbegin', `<p>${notice}</p>`);
+      // Comentar and its counter in their own action column.
+      const button = document.querySelector('[aria-label=Comentar]');
+      const column = document.createElement('div');
+      button.replaceWith(column);
+      column.append(button);
+      if (counter) column.insertAdjacentHTML('beforeend', `<span>${counter}</span>`);
+    }''', [counter, notice])
+    result = command(page, "comments")
+    assert result["ok"] is ok, result
+    if ok:
+        assert (result["comments"], result["empty"]) == ([], expected)
+    else:
+        assert expected in result["error"]
+    assert not page.locator('[role="dialog"]').is_visible()
+
+
+def test_instagram_like_count_beside_comentar_is_not_taken_for_comments(page):
+    page.evaluate('''() => {
+      document.querySelectorAll('[role=dialog] div').forEach(row => row.remove());
+      document.querySelector('[aria-label=Comentar]').insertAdjacentHTML('afterend', '<span>99</span>');
+    }''')
+    result = command(page, "comments")
+    assert (result["ok"], result["empty"]) == (True, "unknown")

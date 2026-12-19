@@ -173,6 +173,16 @@ def comment_list_label(index, count, text):
     return f'Comentário {index} de {count}: {compact or "Sem texto disponível."}'
 
 
+def comments_loaded_message(count, empty=None):
+    """What a loaded comment list means. An empty one only says "no comments" when the page did."""
+    if count:
+        return f'{count} comentários carregados.'
+    if empty == 'none':
+        return 'Este vídeo ainda não tem comentários.'
+    return ('Nenhum comentário apareceu na página. Se o vídeo tiver comentários, '
+            'tente de novo ou confira pela página com F6.')
+
+
 def comment_details_text(index, count, text, time=None, likes=None):
     """Expose the full selected comment in its own read-only field."""
     details = f'Comentário {index} de {count}\n\n{str(text or "").strip() or "Sem texto disponível."}'
@@ -2521,10 +2531,26 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             data['focus_comment_text'] = posted_text
             message = f"{data['comment_posted']} Atualizando a lista de comentários."
             wx.CallAfter(self.dispatch, 'open_comments')
+        elif action == 'open_comments' and active and not data.get('comments') and not focus_entry:
+            # Nothing to read: the comments screen would only hold an empty list, so
+            # the person stays in the player. Alt+V still opens it to write the first one.
+            message = comments_loaded_message(0, result.get('empty'))
+            if result.get('empty') == 'none':
+                message += f" {action_shortcut('write_comment', self.shortcuts)} escreve o primeiro."
+            data.pop('focus_comment_text', None)
+            posted = data.pop('comment_posted', None)
+            if posted:
+                message = f'{posted} {message}'
+            if self.activities.GetSelection() == 1 and self._show_player_page():
+                # Back where the person was in the player, without the player's own
+                # announcement covering why the list is empty.
+                target = getattr(self, 'player_focus_target', None)
+                if target is not None:
+                    target.SetFocus()
         elif action == 'open_comments' and active:
             self.activities.SetSelection(1)
             self.current().SetCanFocus(False)
-            message = f"{len(data.get('comments', []))} comentários carregados."
+            message = comments_loaded_message(len(data.get('comments', [])), result.get('empty'))
             # An order chosen earlier still applies: say so, or say it could not.
             order = getattr(self, '_comment_order', 'network')
             if order in ORDER_UNAVAILABLE and getattr(self, '_comment_items', None):

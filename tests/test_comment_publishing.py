@@ -236,6 +236,61 @@ def test_reloaded_list_announces_the_published_comment(platform):
     assert 'comment_posted' not in frame.platform_data[platform]
 
 
+NOT_SHOWN = ('Nenhum comentário apareceu na página. Se o vídeo tiver comentários, '
+             'tente de novo ou confira pela página com F6.')
+
+
+def empty_comments_frame(platform, page=0):
+    frame = result_frame(platform)
+    frame.shortcuts = None
+    frame.current.return_value = Mock()
+    frame.activities.GetSelection.return_value = page
+    frame._show_player_page.return_value = True
+    return frame
+
+
+@pytest.mark.parametrize('empty, message', [
+    ('none', 'Este vídeo ainda não tem comentários. Alt+V escreve o primeiro.'),
+    ('unknown', NOT_SHOWN),
+    (None, NOT_SHOWN),
+])
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+def test_empty_list_keeps_the_player_and_says_why(platform, empty, message):
+    frame = empty_comments_frame(platform)
+    result = {'ok': True, 'comments': []}
+    if empty:
+        result['empty'] = empty
+    MainFrame._result(frame, platform, 'open_comments', None, result)
+    frame.status.assert_called_with(message)
+    # No screen holding an empty list, and the focus stays where it was.
+    frame.activities.SetSelection.assert_not_called()
+    frame.comments_list.SetFocus.assert_not_called()
+    frame._show_player_page.assert_not_called()
+
+
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+def test_empty_list_read_from_the_comments_screen_goes_back_to_the_player(platform):
+    frame = empty_comments_frame(platform, page=1)
+    MainFrame._result(frame, platform, 'open_comments', None, {'ok': True, 'comments': [], 'empty': 'none'})
+    frame._show_player_page.assert_called_once_with()
+    frame.player_focus_target.SetFocus.assert_called_once_with()
+    frame.comments_list.SetFocus.assert_not_called()
+    # The player's own announcement would cover the reason.
+    frame.focus_controls.assert_not_called()
+    frame.status.assert_called_with('Este vídeo ainda não tem comentários. Alt+V escreve o primeiro.')
+
+
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+def test_alt_v_on_a_video_without_comments_still_opens_the_field(platform):
+    frame = empty_comments_frame(platform)
+    frame.platform_data[platform]['focus_comment_entry'] = True
+    MainFrame._result(frame, platform, 'open_comments', None, {'ok': True, 'comments': [], 'empty': 'none'})
+    frame.activities.SetSelection.assert_called_once_with(1)
+    frame.comment_entry.SetFocus.assert_called_once_with()
+    frame.status.assert_called_with(
+        'Este vídeo ainda não tem comentários. Escreva o comentário e pressione Enter para publicar.')
+
+
 def reply_frame(selection=1, items=({'id': 'c1', 'text': 'ana: Primeiro'}, {'id': 'c2', 'text': 'bia: Segundo'})):
     frame = Mock()
     frame._reply_target = None
@@ -407,7 +462,8 @@ def test_comments_opened_by_alt_v_land_in_the_text_field(platform):
 def test_comments_opened_normally_still_start_on_the_list(platform):
     frame = result_frame(platform)
     frame.current.return_value = Mock()
-    MainFrame._result(frame, platform, 'open_comments', None, {'ok': True, 'comments': []})
+    MainFrame._result(frame, platform, 'open_comments', None,
+                      {'ok': True, 'comments': [{'id': '1', 'text': 'ana: Oi'}]})
     frame.comments_list.SetFocus.assert_called_once()
     frame.comment_entry.SetFocus.assert_not_called()
 

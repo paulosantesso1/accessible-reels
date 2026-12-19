@@ -355,6 +355,73 @@
     if (likes) extras.likes = likes.trim();
     return extras;
   }
+  // Controls and counters inside a comment row, which are not what the person wrote.
+  const ROW_CONTROL_TEXT = /^(responder|reply|ver tradução|see translation|ocultar respostas|hide replies|curtir|like|editado|edited|autor|author|fixado|pinned)$/i;
+  const ROW_LIKES_TEXT = /^\d[\d.,]*\s*(?:mil|mi|k|m)?\s*(?:curtidas?|likes?)$/i;
+  // "author: text", as the other networks list a comment. The relative time
+  // ("1 min" becomes "2 min") and the like count change between two reads, and
+  // the text must stay the same to find the comment again when answering it.
+  // An emoji Instagram draws as an image is read from its alt text. Other images,
+  // such as the author's picture, stay out.
+  const EMOJI_ALT = /^[^\p{L}\p{N}\s]{1,16}$/u;
+  // The element that lays out a piece of text: pieces in the same one are one run
+  // of text ("Oi ", "@bia", ", tudo bem?") and are joined as written.
+  function textBlock(node) {
+    for (let element = node.parentElement; element; element = element.parentElement) {
+      if (!/^inline/.test(getComputedStyle(element).display)) return element;
+    }
+    return null;
+  }
+  function commentText(row) {
+    const authorLink = row.querySelector("a[href]");
+    const parts = [];
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const emoji = node.nodeType === Node.ELEMENT_NODE;
+      if (emoji && !(node.tagName === "IMG" && EMOJI_ALT.test(node.alt || ""))) continue;
+      const element = emoji ? node : node.parentElement;
+      if (!element || element.closest("time, button, [role=button], script, style")) continue;
+      const raw = emoji ? node.alt : node.textContent;
+      const value = clean(raw);
+      if (!value || ROW_CONTROL_TEXT.test(value) || ROW_LIKES_TEXT.test(value)) continue;
+      // The author's name stays a piece of its own, so it can be told from the text.
+      const author = Boolean(authorLink?.contains(element));
+      const block = textBlock(node);
+      const last = parts[parts.length - 1];
+      if (last && !last.author && !author && last.block === block) last.raw += raw;
+      else parts.push({raw, block, author});
+    }
+    const pieces = parts.map(part => clean(part.raw)).filter(Boolean);
+    const author = clean(authorLink?.textContent || "");
+    if (author && pieces[0] === author && pieces.length > 1) return `${author}: ${clean(pieces.slice(1).join(" "))}`;
+    return clean(pieces.join(" "));
+  }
+  // A reply sits inside the item of the comment it answers, after that comment's
+  // own time, or one list deeper than the comments.
+  function isReplyRow(row, dialog) {
+    let lists = 0;
+    for (let p = row.parentElement; p && p !== dialog; p = p.parentElement) {
+      if (p.matches("ul, [role=list]")) lists += 1;
+      if (p.matches("li, [role=listitem]")) {
+        const first = p.querySelector("time");
+        if (first && !row.contains(first)) return true;
+      }
+    }
+    return lists > 1;
+  }
+  let nextCommentId = 0;
+  function commentRow(row, time, dialog) {
+    let text = commentText(row);
+    if (!text) return null;
+    if (isReplyRow(row, dialog)) text = `[Resposta] ${text}`;
+    // Ids never repeat, so a list read earlier can not point at another comment.
+    let id = row.getAttribute("data-accessible-reels-comment-id");
+    if (!id) {
+      id = `accessible-reels-comment-${++nextCommentId}`;
+      row.setAttribute("data-accessible-reels-comment-id", id);
+    }
+    return {id, text, ...commentExtras(row, time, text)};
+  }
   function commentRows(dialog) {
     if (!dialog) return [];
     const rows = [];
@@ -365,28 +432,58 @@
         if (p.querySelectorAll("time").length > 1 || p.querySelector("input,textarea")) break;
         row = p;
       }
-      const text = clean(row.innerText);
-      if (text && !seenTexts.has(text)) {
-        seenTexts.add(text);
-        const id = row.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${rows.length + 1}`;
-        row.setAttribute("data-accessible-reels-comment-id", id);
-        rows.push({id, text, ...commentExtras(row, time, text)});
+      const item = commentRow(row, time, dialog);
+      if (item && !seenTexts.has(item.text)) {
+        seenTexts.add(item.text);
+        rows.push(item);
       }
     }
     if (rows.length < 2) {
       const candidates = dialog.querySelectorAll("ul > li, ul > div > li, [role='listitem']");
-      for (const item of candidates) {
-        if (item.querySelector("input, textarea")) continue;
-        const text = clean(item.innerText);
-        if (text && text.length > 2 && !seenTexts.has(text) && !/^(comentários|comments)$/i.test(text)) {
-          seenTexts.add(text);
-          const id = item.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${rows.length + 1}`;
-          item.setAttribute("data-accessible-reels-comment-id", id);
-          rows.push({id, text, ...commentExtras(item, item.querySelector("time"), text)});
+      for (const element of candidates) {
+        if (element.querySelector("input, textarea")) continue;
+        const item = commentRow(element, element.querySelector("time"), dialog);
+        if (item && item.text.length > 2 && !seenTexts.has(item.text) && !/^(comentários|comments)$/i.test(item.text)) {
+          seenTexts.add(item.text);
+          rows.push(item);
         }
       }
     }
     return rows;
+  }
+  // Adds one pass of rows, read in the page's order, to the ones kept so far, so
+  // replies opened later stay under the comment they answer, not at the end. Opening
+  // the replies can move a comment's time into a smaller element, so a row with
+  // the same text is the same comment.
+  function mergeCommentRows(kept, rows) {
+    let previous = null;
+    rows.forEach((row, index) => {
+      const at = kept.findIndex(item => item.id === row.id || item.text === row.text);
+      if (at !== -1) {
+        kept[at] = row;
+      } else if (previous !== null) {
+        kept.splice(kept.findIndex(item => item.id === previous) + 1, 0, row);
+      } else {
+        const same = (a, b) => a.id === b.id || a.text === b.text;
+        const next = rows.slice(index + 1).find(item => kept.some(other => same(other, item)));
+        const before = next ? kept.findIndex(item => same(item, next)) : -1;
+        kept.splice(before === -1 ? kept.length : before, 0, row);
+      }
+      previous = row.id;
+    });
+    return kept;
+  }
+  function cleanCommentText(value) {
+    return clean(value).replace(/^\[resposta\]\s*/i, "");
+  }
+  // The comment to answer is the one with exactly the text the person chose: the
+  // panel is built again between reading and publishing, so an id alone could
+  // point at another comment.
+  function findCommentRow(rows, identifier, text) {
+    const wanted = cleanCommentText(text || "");
+    if (!wanted) return null;
+    const same = row => cleanCommentText(row.text) === wanted;
+    return rows.find(row => row.id === identifier && same(row)) || rows.find(same) || null;
   }
   async function closeComments() {
     const dialog = commentDialog();
@@ -402,14 +499,50 @@
     }
     commentsVideo = null;
   }
+  // An empty list says nothing by itself: the Reel may have no comments, have
+  // them turned off, or the panel may not have loaded them. The counter beside
+  // Comentar and the notice in the panel tell which.
+  const NO_COMMENTS_NOTICE = /nenhum coment[aá]rio|no comments yet|seja (o|a) primeir[oa]|be the first/i;
+  const COMMENTS_OFF_NOTICE = /coment[aá]rios (est[aã]o|foram) (desativad|limitad|restrit)|comment(s|ing) (on this post )?(has|have|are|is) (been )?(turned off|limited|disabled)/i;
+  function countValue(text) {
+    const match = clean(text).match(/^(\d[\d.,]*)\s*(mil|mi|k|m)?$/i);
+    if (!match) return null;
+    const number = parseFloat(match[1].replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+    return Number.isFinite(number) ? {value: number, text: clean(text)} : null;
+  }
+  function commentButton(video) {
+    const root = reelRoot(video);
+    return buttonNamed(root, /^(comentar|comment|comentários|comments)(\s+.*)?$/i) ||
+      [...root.querySelectorAll("button, [role=button], svg[aria-label]")].find(el => visible(el) && /coment/i.test(label(el))) || null;
+  }
+  // The number Instagram writes right beside Comentar, in the same action column.
+  function shownCommentCount(button) {
+    const holder = button?.parentElement;
+    if (!holder) return null;
+    // A holder with other actions could hand over the like count instead.
+    const others = [...holder.querySelectorAll("button, [role=button]")]
+      .filter(element => !button.contains(element) && !element.contains(button));
+    if (others.length) return null;
+    for (const element of holder.querySelectorAll("span, div")) {
+      if (element.childElementCount || button.contains(element)) continue;
+      const count = countValue(element.textContent);
+      if (count) return count;
+    }
+    return null;
+  }
+  function emptyComments(dialog, count) {
+    const text = dialog?.innerText || "";
+    if (COMMENTS_OFF_NOTICE.test(text)) throw new Error("Os comentários deste Reel estão desativados.");
+    if (count && count.value > 0) {
+      throw new Error(`O Instagram mostra ${count.text} comentários neste Reel, mas eles não carregaram. ` +
+        "Tente de novo ou confira pela página com F6.");
+    }
+    return {comments: [], empty: NO_COMMENTS_NOTICE.test(text) || count?.value === 0 ? "none" : "unknown"};
+  }
   async function openComments(video) {
     let dialog = commentDialog();
     if (!dialog) {
-      let button = buttonNamed(reelRoot(video), /^(comentar|comment|comentários|comments)(\s+.*)?$/i);
-      if (!button) {
-        button = [...reelRoot(video).querySelectorAll("button, [role=button], svg[aria-label]")].find(el =>
-          visible(el) && /coment/i.test(label(el)));
-      }
+      const button = commentButton(video);
       if (!button) throw new Error("Não foi possível localizar Comentar neste Reel.");
       await click(button);
       const opened = await waitFor(() => commentDialog() || loginPrompt(),
@@ -434,9 +567,7 @@
     return dialog;
   }
   async function replyToComment(dialog, identifier, text) {
-    const rows = commentRows(dialog);
-    const target = rows.find(item => item.id === String(identifier || "")) ||
-      rows.find(item => item.text === clean(text));
+    const target = findCommentRow(commentRows(dialog), String(identifier || ""), text);
     if (!target) throw new Error("O comentário selecionado não está mais disponível.");
     const element = document.querySelector(`[data-accessible-reels-comment-id="${CSS.escape(target.id)}"]`);
     let reply = buttonNamed(element, /^(responder|reply)\b/i);
@@ -444,11 +575,8 @@
       reply = [...element.querySelectorAll("button, [role=button], svg[aria-label]")].find(el =>
         visible(el) && /\b(responder|reply)\b/i.test(label(el)));
     }
-    if (!reply && element) {
-      // Fallback estrutural: controle interativo no comentário que não seja curtir ou menu
-      reply = [...element.querySelectorAll("button, [role=button]")].find(el =>
-        visible(el) && !/curtir|like|heart|gostei|mais|more|opç/i.test(label(el)));
-    }
+    // Only a control named Responder: any other one (the author, Ver tradução)
+    // would leave the main field in use and the answer would become a comment.
     if (!reply) throw new Error("Não foi possível localizar Responder neste comentário.");
     await click(reply);
     return clean(element.innerText);
@@ -794,23 +922,27 @@
     if (action === "toggle_favorite") return toggleSocial(/^(salvar|remover|remover dos salvos|save|unsave|remove)$/i, /^(remover|remover dos salvos|unsave|remove)$/i, "Salvar");
     if (action === "comments") {
       try {
+        // Read before opening, while the counter is beside Comentar.
+        const count = commentDialog() ? null : shownCommentCount(commentButton(video));
         const dialog = await openComments(video);
         const container = commentScrollContainer(dialog);
-        const accumulated = new Map();
-        for (const item of commentRows(dialog)) {
-          accumulated.set(item.id, item);
-        }
-        let lastCount = accumulated.size;
+        const accumulated = mergeCommentRows([], commentRows(dialog));
+        let lastCount = accumulated.length;
         let staleCount = 0;
-        // The application accepts four clicks per command and one each is
-        // needed to open and close the panel; a fifth would only time out.
-        let expansionsLeft = 2;
+        // The application accepts ten clicks for this command and one each is
+        // needed to open and close the panel; one more would only time out.
+        let expansionsLeft = 8;
+        const expanded = new WeakSet();
         const deadline = Date.now() + 18000;
         while (Date.now() < deadline && staleCount < 6) {
-          const moreBtn = expansionsLeft > 0 && [...dialog.querySelectorAll("button, [role=button], svg[aria-label]")].find(el =>
-            visible(el) && /carregar mais|load more|mais coment|view more|ver mais|anteriores/i.test(label(el)));
+          // More comments, and the replies Instagram keeps behind "Ver respostas (3)".
+          const moreBtn = expansionsLeft > 0 && [...dialog.querySelectorAll("button, [role=button], svg[aria-label]")]
+            .map(el => el.closest("button, [role=button]") || el).find(el => !expanded.has(el) && visible(el) &&
+              /carregar mais|load more|mais coment|view more|ver mais|anteriores|ver (todas as )?(\d+ )?respostas|view (all )?(\d+ )?repl/i.test(label(el)) &&
+              !/ocultar|hide/i.test(label(el)));
           if (moreBtn) {
             expansionsLeft -= 1;
+            expanded.add(moreBtn);
             try { await click(moreBtn); } catch (_) {}
             await sleep(600);
           }
@@ -829,17 +961,15 @@
             try { times[times.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
           }
           await sleep(500);
-          for (const item of commentRows(dialog)) {
-            accumulated.set(item.id, item);
-          }
-          if (accumulated.size > lastCount) {
-            lastCount = accumulated.size;
+          mergeCommentRows(accumulated, commentRows(dialog));
+          if (accumulated.length > lastCount) {
+            lastCount = accumulated.length;
             staleCount = 0;
           } else {
             staleCount++;
           }
         }
-        return {comments: Array.from(accumulated.values())};
+        return accumulated.length ? {comments: accumulated} : emptyComments(dialog, count);
       } finally {
         await closeComments();
       }
@@ -872,6 +1002,11 @@
         let prefix = (editor.value || "").replace(/\u00a0/g, " ");
         if (prefix.trim() && !(replyTo && /^@[\w.]+\s*$/.test(prefix))) {
           throw new Error("Há um comentário não enviado no navegador. Revise-o antes de publicar pela interface.");
+        }
+        // Responder writes the author's mention in the field; without it the field
+        // is still the one for new comments and the answer would not be a reply.
+        if (replyTo && !prefix.trim()) {
+          throw new Error("A caixa de resposta do Instagram não abriu. Nada foi enviado.");
         }
         if (replyTo && prefix) {
           if (!prefix.endsWith(" ")) prefix += " ";
@@ -918,9 +1053,13 @@
           return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
         }, "Não foi possível localizar Publicar comentário.", 3000);
         if (!sameReel()) throw new Error("O Reel mudou. O comentário não foi enviado.");
+        // Someone else's comment with the same words is not this one: the text must
+        // appear once more than it did before Publicar.
+        const withText = () => commentRows(dialog).filter(row => row.text.includes(cleanText)).length;
+        const before = withText();
         await click(post);
         await waitFor(() => sameReel() && editor.isConnected && norm(editor.value) === "" &&
-          commentRows(dialog).some(row => row.text.includes(clean(text))),
+          withText() > before,
           "O envio não foi confirmado. Confira no Instagram antes de tentar novamente.", 5000);
         leftoverMention = null;
         return {};

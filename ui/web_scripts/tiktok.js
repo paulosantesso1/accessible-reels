@@ -761,6 +761,20 @@
   function normalizedText(value) {
     return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
   }
+  // An emoji the page draws as an image is read from its alt text, so a comment
+  // reads as it was typed. Other images, such as avatars named after the author, stay out.
+  const EMOJI_ALT = /^[^\p{L}\p{N}\s]{1,16}$/u;
+  function shownText(element) {
+    if (!element) return "";
+    if (![...element.querySelectorAll("img[alt]")].some(img => EMOJI_ALT.test(img.alt))) {
+      return element.innerText || "";
+    }
+    const copy = element.cloneNode(true);
+    copy.querySelectorAll("img[alt]").forEach(img => {
+      if (EMOJI_ALT.test(img.alt)) img.replaceWith(img.alt);
+    });
+    return copy.textContent || "";
+  }
 
   async function copyLinkFromTikTok(video) {
     const share = findNearVideo([
@@ -1495,8 +1509,8 @@
   function commentText(item) {
     if (isCommentActionOrInput(item)) return "";
     const author = normalizedText(item.querySelector("[data-e2e^='comment-username']")?.innerText);
-    const body = normalizedText(item.querySelector(COMMENT_TEXT)?.innerText);
-    const raw = normalizedText(item.innerText);
+    const body = normalizedText(shownText(item.querySelector(COMMENT_TEXT)));
+    const raw = normalizedText(shownText(item));
     if (/^(adicionar coment[aá]rio|add a? comment)\b/i.test(raw)) return "";
     return author && body ? `${author}: ${body}` : (body || author || raw);
   }
@@ -1584,9 +1598,12 @@
     }
     return list || null;
   }
-  // The application limits the clicks of each command (MAX_CLICKS there), and
-  // the panel must still be opened and closed; a click over it would time out.
-  const MAX_EXPANSIONS = 2;
+  // The application limits the clicks of each command (MAX_CLICKS_BY_ACTION
+  // there: ten to read the comments, seven to publish), and the panel must
+  // still be opened and closed; a click over the limit would time out.
+  // Publishing also needs Responder, the field and Publicar.
+  const LIST_EXPANSIONS = 8;
+  const REPLY_EXPANSIONS = 2;
   // Controls that load more replies, only inside the comments. The options menu
   // of a comment or video is also named "Mais", so a generic name is not enough.
   function replyExpanders() {
@@ -1723,6 +1740,40 @@
     if (dialog) throw blockingDialogError(dialog, purpose);
     await trustedClick(button);
   }
+  // An empty list says nothing by itself: the video may have no comments, have
+  // them turned off, or the page may not have loaded them. The counter beside the
+  // comment button and the notice in the panel tell which.
+  const NO_COMMENTS_NOTICE = /seja (o|a) primeir[oa] a comentar|be the first to comment|nenhum coment[aá]rio|no comments yet|ainda n[aã]o h[aá] coment/i;
+  const COMMENTS_OFF_NOTICE = /coment[aá]rios (est[aã]o|foram) (desativad|desligad|restrit)|comments (are|have been) (turned off|disabled|limited)/i;
+  function countValue(text) {
+    const match = normalizedText(text).match(/^(\d[\d.,]*)\s*(mil|mi|k|m|b)?$/i);
+    if (!match) return null;
+    const number = parseFloat(match[1].replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+    return Number.isFinite(number) ? {value: number, text: normalizedText(text)} : null;
+  }
+  function shownCommentCount(button) {
+    if (!button) return null;
+    for (let node = button, level = 0; node && level < 4; node = node.parentElement, level++) {
+      const counter = node.querySelector("[data-e2e*='comment-count' i]");
+      if (counter) return countValue(counter.innerText);
+    }
+    const label = normalizedText(button.getAttribute("aria-label"));
+    const inLabel = label.match(/(\d[\d.,]*\s*(?:mil|mi|k|m|b)?)\s*(?:coment|comment)/i);
+    return inLabel ? countValue(inLabel[1]) : null;
+  }
+  function commentAreaText() {
+    return [...document.querySelectorAll(`${COMMENT_LIST}, [class*='comment' i], [data-e2e*='comment' i]`)]
+      .filter(visible).map(element => element.innerText || "").join("\n");
+  }
+  function emptyComments(count) {
+    const area = commentAreaText();
+    if (COMMENTS_OFF_NOTICE.test(area)) throw new Error("Os comentários deste vídeo estão desativados.");
+    if (count && count.value > 0) {
+      throw new Error(`O TikTok mostra ${count.text} comentários neste vídeo, mas eles não carregaram. ` +
+        "Tente de novo ou confira pela página com F6.");
+    }
+    return {comments: [], empty: NO_COMMENTS_NOTICE.test(area) || count?.value === 0 ? "none" : "unknown"};
+  }
   async function openComments(video) {
     const button = findNearVideo(COMMENT_SELECTORS);
     if (!button) throw new Error("Não foi possível localizar o botão de comentários.");
@@ -1743,28 +1794,24 @@
     if (close) await trustedClick(close);
     commentsVideo = null;
   }
+  // The comment to answer is the one with exactly the text the person chose. An id
+  // alone is not enough (the panel is built again between reading and publishing)
+  // and a partial match could answer "ana: legal demais" for "ana: legal".
+  function findCommentRow(rows, identifier, text) {
+    const wanted = cleanCommentText(text);
+    if (!wanted) return null;
+    const same = row => cleanCommentText(row.text) === wanted;
+    return rows.find(row => row.id === identifier && same(row)) || rows.find(same) || null;
+  }
   async function replyToComment(identifier, text) {
-    let rows = commentRows();
     const searchId = String(identifier || "").trim();
-    const cleanSearchText = cleanCommentText(text);
-    let target = (searchId && rows.find(item => item.id === searchId)) ||
-      (cleanSearchText && rows.find(item => cleanCommentText(item.text) === cleanSearchText)) ||
-      (cleanSearchText && rows.find(item => {
-        const itemClean = cleanCommentText(item.text);
-        return itemClean.includes(cleanSearchText) || cleanSearchText.includes(itemClean);
-      }));
+    let target = findCommentRow(commentRows(), searchId, text);
     if (!target) {
-      const expandButtons = replyExpanders().slice(0, MAX_EXPANSIONS);
+      const expandButtons = replyExpanders().slice(0, REPLY_EXPANSIONS);
       if (expandButtons.length > 0) {
         for (const btn of expandButtons) await trustedClick(btn);
         await sleep(300);
-        rows = commentRows();
-        target = (searchId && rows.find(item => item.id === searchId)) ||
-          (cleanSearchText && rows.find(item => cleanCommentText(item.text) === cleanSearchText)) ||
-          (cleanSearchText && rows.find(item => {
-            const itemClean = cleanCommentText(item.text);
-            return itemClean.includes(cleanSearchText) || cleanSearchText.includes(itemClean);
-          }));
+        target = findCommentRow(commentRows(), searchId, text);
       }
     }
     if (!target) throw new Error("O comentário selecionado não está mais disponível.");
@@ -2243,6 +2290,8 @@
         "Não foi possível localizar o botão Favoritar.", "favoritar", "/api/item/collect/")};
     }
     if (action === "comments") {
+      // Read before opening, while the counter is beside the button.
+      const count = shownCommentCount(findNearVideo(COMMENT_SELECTORS));
       // Outside the try: when the panel did not open there is nothing to close,
       // and closing would press the close button of some other dialog.
       await openComments(video);
@@ -2251,7 +2300,7 @@
         const accumulated = mergeCommentRows([], commentRows());
         let lastCount = accumulated.length;
         let staleCount = 0;
-        let expansionsLeft = MAX_EXPANSIONS;
+        let expansionsLeft = LIST_EXPANSIONS;
         const expanded = new WeakSet();
         const deadline = Date.now() + 18000;
         while (Date.now() < deadline && staleCount < 6) {
@@ -2285,7 +2334,7 @@
             staleCount++;
           }
         }
-        return {comments: accumulated};
+        return accumulated.length ? {comments: accumulated} : emptyComments(count);
       } finally {
         // Best-effort: a failed close must not discard comments already
         // read successfully above by replacing the return with this error.
@@ -2367,15 +2416,19 @@
           throw error;
         }
         if (!sameVideo()) throw new Error("O vídeo mudou. O comentário não foi enviado.");
-        await trustedClick(post);
         const shown = () => commentRows().map(row => normalizedText(row.text)).concat(
           [...document.querySelectorAll("[data-e2e=comment-level-2], [data-e2e=comment-reply-item]")]
-            .filter(visible).map(element => normalizedText(element.innerText)));
+            .filter(visible).map(element => normalizedText(shownText(element))));
+        // Someone else's "kkk" already on the page is not this one: the text must
+        // appear once more than it did before Publicar.
+        const withText = () => shown().filter(row => row.includes(text)).length;
+        const before = withText();
+        await trustedClick(post);
         const deadline = Date.now() + 5000;
         while (Date.now() < deadline) {
           await sleep(200);
           if (sameVideo() && !(editor.isConnected && normalizedText(editor.textContent)) &&
-              shown().some(row => row.includes(text))) return {};
+              withText() > before) return {};
         }
         throw new Error("O envio não foi confirmado. Confira os comentários antes de tentar novamente.");
       } finally {

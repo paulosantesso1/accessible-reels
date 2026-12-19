@@ -256,6 +256,8 @@
                 'hoje eles só aparecem no aplicativo do Kwai no celular.');
         }
         return {
+            // The counter says zero: the empty list is the video's, not the page's.
+            ...(!comments.size && Number(itemOf(video).comment_count) === 0 ? {empty: 'none'} : {}),
             comments: [...comments.values()].map((comment) => {
                 const row = {
                     id: comment.id,

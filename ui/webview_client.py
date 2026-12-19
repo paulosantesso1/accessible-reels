@@ -25,9 +25,10 @@ ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description'
            'post_comment', 'toggle_live_chat', 'read_live_chat', 'open_video'}
 # Clicks and key presses a page may ask for in one command. Replying opens the
 # comments, may expand two threads, then presses Responder, the field, Publicar
-# and the close button.
+# and the close button. Reading the comments opens and closes the panel and
+# opens up to eight "Ver respostas", so the replies are listed too.
 MAX_CLICKS = 4
-MAX_CLICKS_BY_ACTION = {'post_comment': 7}
+MAX_CLICKS_BY_ACTION = {'post_comment': 7, 'comments': 10}
 # Longest comment any supported network accepts; anything longer is refused before typing.
 MAX_COMMENT_LENGTH = 10000
 logger = get_logger()

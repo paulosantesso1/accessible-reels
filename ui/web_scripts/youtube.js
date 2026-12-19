@@ -237,6 +237,81 @@
     }
 
     const cleanText = value => String(value || "").replace(/\s+/g, " ").trim();
+    // YouTube draws emoji as images, in comments and in the comment box; their alt
+    // text keeps a comment reading as it was typed. Other images, such as avatars, stay out.
+    const EMOJI_ALT = /^[^\p{L}\p{N}\s]{1,16}$/u;
+    function shownText(element) {
+        if (!element) return "";
+        if (![...element.querySelectorAll("img[alt]")].some(img => EMOJI_ALT.test(img.alt))) {
+            return element.innerText || "";
+        }
+        const copy = element.cloneNode(true);
+        copy.querySelectorAll("img[alt]").forEach(img => {
+            if (EMOJI_ALT.test(img.alt)) img.replaceWith(img.alt);
+        });
+        return copy.textContent || "";
+    }
+
+    // A conversation is one ytd-comment-thread-renderer: its first comment, then
+    // the replies YouTube shows in #replies once "N respostas" is opened.
+    const COMMENT_ELEMENTS = "ytd-comment-thread-renderer, ytd-comment-renderer, ytd-comment-view-model";
+    function isThreadHead(element) {
+        // The first comment of a conversation is read through the conversation itself.
+        return !element.matches("ytd-comment-thread-renderer") &&
+            Boolean(element.closest("ytd-comment-thread-renderer")) && !element.closest("#replies");
+    }
+    function commentText(element) {
+        const authorEl = element.querySelector("#author-text");
+        const contentEl = element.querySelector("#content-text");
+        const text = cleanText((authorEl ? authorEl.innerText.trim() + ": " : "") + (contentEl ? shownText(contentEl).trim() : ""));
+        return text && element.closest("#replies") ? `[Resposta] ${text}` : text;
+    }
+    function cleanCommentText(value) {
+        return cleanText(value).replace(/^\[resposta\]\s*/i, "");
+    }
+    let nextCommentId = 0;
+    function commentId(element) {
+        // Ids never repeat, so a list read earlier can not point at another comment.
+        let id = element.getAttribute("data-accessible-reels-comment-id");
+        if (!id) {
+            id = `yt-comment-${++nextCommentId}`;
+            element.setAttribute("data-accessible-reels-comment-id", id);
+        }
+        return id;
+    }
+
+    // An empty list says nothing by itself: the Short may have no comments, have
+    // them turned off, or the panel may not have loaded them. The counter of the
+    // comments button and the notice in the panel tell which.
+    const COMMENTS_OFF_NOTICE = /coment[aá]rios (est[aã]o |foram )?desativad|comments are (turned )?off|comments (have been )?disabled/i;
+    function countValue(text) {
+        const match = cleanText(text).match(/^(\d[\d.,]*)\s*(mil|mi|k|m|b)?$/i);
+        if (!match) return null;
+        const number = parseFloat(match[1].replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+        return Number.isFinite(number) ? {value: number, text: cleanText(text)} : null;
+    }
+    function shownCommentCount(button) {
+        const holder = button?.closest("#comments-button, ytd-button-renderer") || button;
+        if (!holder) return null;
+        for (const element of holder.querySelectorAll("span, div, yt-formatted-string")) {
+            if (element.childElementCount) continue;
+            const count = countValue(element.textContent);
+            if (count) return count;
+        }
+        const label = cleanText(button.getAttribute("aria-label") || "");
+        const inLabel = label.match(/(\d[\d.,]*\s*(?:mil|mi|k|m|b)?)\s*(?:coment|comment)/i);
+        return inLabel ? countValue(inLabel[1]) : null;
+    }
+    function emptyComments(button, count) {
+        const panel = document.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+        const text = `${panel?.innerText || ""}\n${button?.getAttribute("aria-label") || ""}\n${button?.innerText || ""}`;
+        if (COMMENTS_OFF_NOTICE.test(text)) throw new Error("Os comentários deste Short estão desativados.");
+        if (count && count.value > 0) {
+            throw new Error(`O YouTube mostra ${count.text} comentários neste Short, mas eles não carregaram. ` +
+                "Tente de novo ou confira pela página com F6.");
+        }
+        return {comments: [], empty: count?.value === 0 ? "none" : "unknown"};
+    }
 
     async function postComment(argument) {
         const text = cleanText(argument?.text);
@@ -247,7 +322,7 @@
         const sameShort = () => location.href === link && activeVideo() === video;
         const placeholder = () => [...document.querySelectorAll("#simplebox-placeholder")].find(visible);
         const editorIn = root => [...root.querySelectorAll('#contenteditable-root[contenteditable="true"]')].find(visible);
-        const threads = () => [...document.querySelectorAll("ytd-comment-thread-renderer, ytd-comment-renderer")].filter(visible);
+        const threads = () => [...document.querySelectorAll(COMMENT_ELEMENTS)].filter(visible);
         // Clicking the comments button of an open panel would close it. The panel is
         // open when it shows the placeholder, an editor the person expanded or comments.
         if (!placeholder() && !editorIn(document) && !threads().length) {
@@ -260,18 +335,20 @@
             await trustedClick(opener);
         }
         try {
-            const replyText = argument?.replyTo ? cleanText(argument.replyText) : "";
+            const replyText = argument?.replyTo ? cleanCommentText(argument.replyText) : "";
             // Where the editor and its button live: the replied conversation or the whole panel.
             let area = document;
             let editor;
+            if (argument?.replyTo && !replyText) throw new Error("O comentário selecionado não está mais disponível.");
             if (replyText) {
-                // Same "author: text" form the comment list uses.
-                const comment = await waitFor(() => threads().find(item => {
-                    if (argument?.replyTo && item.getAttribute("data-accessible-reels-comment-id") === argument.replyTo) return true;
-                    const author = item.querySelector("#author-text");
-                    const content = item.querySelector("#content-text");
-                    return cleanText((author ? author.innerText.trim() + ": " : "") + (content ? content.innerText : "")) === replyText;
-                }), "O comentário selecionado não está mais disponível.", 4000);
+                // Exactly the "author: text" the list showed. YouTube reuses the comment
+                // elements for other comments, so the id only counts with the same text.
+                const same = item => !isThreadHead(item) && cleanCommentText(commentText(item)) === replyText;
+                const comment = await waitFor(() => {
+                    const items = threads();
+                    return items.find(item => item.getAttribute("data-accessible-reels-comment-id") === argument.replyTo && same(item)) ||
+                        items.find(same);
+                }, "O comentário selecionado não está mais disponível.", 4000);
                 let reply = [...comment.querySelectorAll(
                     '#reply-button-end button, #reply-button-end [role="button"], ' +
                     'ytd-button-renderer#reply-button-end button, ' +
@@ -297,7 +374,7 @@
                 }
             }
             // A reply may start with the mention YouTube fills in; anything else is the person's draft.
-            const prefix = cleanText(editor.innerText);
+            const prefix = cleanText(shownText(editor));
             if (prefix && !(replyText && /^@\S+$/.test(prefix))) {
                 throw new Error("Há um rascunho na página. Revise-o antes de publicar.");
             }
@@ -317,7 +394,7 @@
             if (!typed?.ok) throw new Error(typed?.error || "Não foi possível digitar o comentário.");
             const cleanExpected = cleanText(`${prefix} ${text}`);
             const textAccepted = () => {
-                const current = cleanText(editor.innerText);
+                const current = cleanText(shownText(editor));
                 if (!current || !cleanText(text)) return false;
                 if (prefix) {
                     return current === cleanExpected ||
@@ -345,10 +422,15 @@
                 return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
             }, "O botão Comentar não ficou disponível.", 3000);
             if (!sameShort()) throw new Error("O Short mudou. O comentário não foi enviado.");
+            // Someone else's comment with the same words is not this one: the text must
+            // appear once more than it did before Comentar.
+            const withText = () => [...area.querySelectorAll(
+                "ytd-comment-thread-renderer #content-text, ytd-comment-renderer #content-text, ytd-comment-view-model #content-text")]
+                .filter(element => cleanText(shownText(element)).includes(text)).length;
+            const before = withText();
             await trustedClick(submit);
-            await waitFor(() => sameShort() && !(editor.isConnected && cleanText(editor.innerText)) &&
-                [...area.querySelectorAll("ytd-comment-thread-renderer #content-text, ytd-comment-renderer #content-text")]
-                    .some(element => cleanText(element.innerText).includes(text)),
+            await waitFor(() => sameShort() && !(editor.isConnected && cleanText(shownText(editor))) &&
+                withText() > before,
                 "O envio não foi confirmado. Confira os comentários no YouTube antes de tentar novamente.", 6000);
             return {};
         } finally {
@@ -671,6 +753,8 @@
                     '[aria-label*="coment" i], [aria-label*="comment" i]'
                 );
                 if (!btn) throw new Error("Não foi possível localizar o botão de comentários.");
+                // Read before opening, while the counter is on the button.
+                const count = shownCommentCount(btn);
                 btn.click();
                 
                 // Espera abrir
@@ -699,41 +783,59 @@
                     return panel;
                 };
 
+                // Rows in the page's order. A row seen for the first time goes right after
+                // the row before it on the page, so replies opened later stay under the
+                // comment they answer, not at the end.
                 const extractCurrentComments = (accumulated) => {
-                    const threads = document.querySelectorAll('ytd-comment-thread-renderer, ytd-comment-renderer');
-                    for (const item of threads) {
-                        const authorEl = item.querySelector('#author-text');
-                        const contentEl = item.querySelector('#content-text');
-                        const text = (authorEl ? authorEl.innerText.trim() + ": " : "") + (contentEl ? contentEl.innerText.trim() : "");
-                        if (text) {
-                            const cleanT = text.replace(/\s+/g, " ");
-                            let id = item.getAttribute("data-accessible-reels-comment-id");
-                            if (!id) {
-                                id = "yt-comment-" + (accumulated.size + 1);
-                                item.setAttribute("data-accessible-reels-comment-id", id);
-                            }
-                            if (!accumulated.has(id) && ![...accumulated.values()].some(c => c.text === cleanT)) {
-                                const row = {id: id, text: cleanT};
-                                // When and how liked, as shown beside the comment. The app only
-                                // compares them to order the list.
-                                const time = (item.querySelector('#published-time-text')?.innerText || '').replace(/\s+/g, ' ').trim();
-                                const likes = (item.querySelector('#vote-count-middle')?.innerText || '').replace(/\s+/g, ' ').trim();
-                                if (time) row.time = time;
-                                if (likes) row.likes = likes;
-                                accumulated.set(id, row);
-                            }
+                    let previous = null;
+                    for (const item of document.querySelectorAll(COMMENT_ELEMENTS)) {
+                        if (isThreadHead(item)) continue;
+                        const text = commentText(item);
+                        if (!text) continue;
+                        const id = commentId(item);
+                        const at = accumulated.findIndex(row => row.id === id);
+                        if (at === -1 && accumulated.some(row => row.text === text)) {
+                            previous = accumulated.find(row => row.text === text).id;
+                            continue;
                         }
+                        const row = {id, text};
+                        // When and how liked, as shown beside the comment. The app only
+                        // compares them to order the list.
+                        const time = (item.querySelector('#published-time-text')?.innerText || '').replace(/\s+/g, ' ').trim();
+                        const likes = (item.querySelector('#vote-count-middle')?.innerText || '').replace(/\s+/g, ' ').trim();
+                        if (time) row.time = time;
+                        if (likes) row.likes = likes;
+                        if (at !== -1) accumulated[at] = row;
+                        else if (previous !== null) accumulated.splice(accumulated.findIndex(r => r.id === previous) + 1, 0, row);
+                        else accumulated.push(row);
+                        previous = id;
                     }
                 };
+                // "N respostas" of each conversation and "Mostrar mais respostas" inside one.
+                const replyExpanders = () => [...document.querySelectorAll(
+                    'ytd-comment-replies-renderer #more-replies button, #more-replies button, ' +
+                    'ytd-comment-replies-renderer ytd-continuation-item-renderer button'
+                )].filter(visible);
 
-                const accumulated = new Map();
+                const accumulated = [];
                 extractCurrentComments(accumulated);
 
                 let container = getScrollContainer();
-                let lastCount = accumulated.size;
+                let lastCount = accumulated.length;
                 let staleCount = 0;
+                // The application accepts ten clicks for this command; the panel opens
+                // and closes without them, and the margin is left unused.
+                let expansionsLeft = 8;
+                const expanded = new WeakSet();
                 const scrollDeadline = Date.now() + 18000;
                 while (Date.now() < scrollDeadline && staleCount < 6) {
+                    const more = expansionsLeft > 0 && replyExpanders().find(button => !expanded.has(button));
+                    if (more) {
+                        expansionsLeft -= 1;
+                        expanded.add(more);
+                        try { await trustedClick(more); } catch (_) {}
+                        await sleep(500);
+                    }
                     if (!container) container = getScrollContainer();
                     if (container && container.scrollHeight > container.clientHeight) {
                         container.scrollTop = container.scrollHeight;
@@ -758,8 +860,8 @@
                     }
                     await sleep(500);
                     extractCurrentComments(accumulated);
-                    if (accumulated.size > lastCount) {
-                        lastCount = accumulated.size;
+                    if (accumulated.length > lastCount) {
+                        lastCount = accumulated.length;
                         staleCount = 0;
                     } else {
                         const spinner = continuation?.querySelector('tp-yt-paper-spinner, #spinner, [role="progressbar"]');
@@ -770,7 +872,7 @@
                     }
                 }
 
-                return { comments: Array.from(accumulated.values()) };
+                return accumulated.length ? { comments: accumulated } : emptyComments(btn, count);
             } finally {
                 const closeBtn = document.querySelector(
                     'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] #visibility-button button, ' +

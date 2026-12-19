@@ -416,6 +416,7 @@ def test_comments_the_site_hides_point_to_the_app(browser):
 def test_video_without_comments_returns_an_empty_list(browser):
     page = open_comments_page(browser, 0, [])
     try:
-        assert command(page, 'comments') == {'ok': True, 'comments': []}
+        # The counter says zero, so the empty list is the video's own.
+        assert command(page, 'comments') == {'ok': True, 'comments': [], 'empty': 'none'}
     finally:
         page.close()

@@ -244,6 +244,26 @@ def test_tiktok_comment_reports_when_the_network_does_not_show_it(page):
     assert 'não foi confirmado' in result['error']
 
 
+@pytest.mark.parametrize('text, shown', [
+    ('Que gato 😂', 'eu: Que gato <img alt="😂" src="data:,">'),
+    ('Oi @ana, tudo bem?', 'eu: Oi <a href="/@ana">@ana</a>, tudo bem?'),
+])
+def test_tiktok_comment_is_confirmed_as_tiktok_shows_it(page, text, shown):
+    page.set_content(TIKTOK_COMMENT_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    page.evaluate('''shown => {
+      document.getElementById('post').onclick = () => {
+        const row = document.createElement('div');
+        row.dataset.e2e = 'comment-level-1';
+        row.innerHTML = shown;
+        document.getElementById('list').append(row);
+        document.querySelector('[data-e2e=comment-input] [contenteditable]').textContent = '';
+      };
+    }''', shown)
+    assert page.evaluate("text => command('post_comment', {text})", text) == {'ok': True}
+
+
 def test_initial_details_refresh_waits_for_delayed_video(page):
     page.set_content('<main id="player"></main>')
     install_embedded_tiktok(page)
@@ -1771,9 +1791,9 @@ def test_tiktok_comments_only_expand_replies_and_stay_within_the_click_limit(pag
       }
       const send = window.__accessibleTransport.runtime.sendMessage;
       window.clicks = 0;
-      // The application accepts at most four clicks per command.
+      // The application accepts at most ten clicks to read the comments.
       window.__accessibleTransport.runtime.sendMessage = message => {
-        if (message.type === 'accessible-reels-trusted-click' && ++window.clicks > 4) {
+        if (message.type === 'accessible-reels-trusted-click' && ++window.clicks > 10) {
           return new Promise(resolve => setTimeout(() => resolve({ok: false}), 5000));
         }
         return send(message);
@@ -1784,8 +1804,88 @@ def test_tiktok_comments_only_expand_replies_and_stay_within_the_click_limit(pag
     assert time.monotonic() - started < 10
     assert len(result['comments']) == 2
     assert page.evaluate('window.pressed') == ['replies', 'replies']
-    assert page.evaluate('window.clicks') <= 4
+    assert page.evaluate('window.clicks') <= 10
     assert not page.locator('#panel').is_visible()
+
+
+def test_tiktok_comments_open_the_replies_of_up_to_eight_comments(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE.replace(
+        tiktok_comment_item('bia', 'Segundo comentário'),
+        ''.join(tiktok_comment_item(f'autor{n}', f'Comentário {n}') for n in range(10))))
+    install_embedded_tiktok(page)
+    page.evaluate('''() => {
+      window.pressed = [];
+      document.querySelectorAll('#comments > div').forEach((item, index) => {
+        const button = document.createElement('button');
+        button.textContent = 'Ver 1 resposta';
+        button.onclick = () => {
+          window.pressed.push(index);
+          item.querySelector('[class*=DivReplyContainer]').insertAdjacentHTML('beforeend',
+            `<div data-e2e="comment-reply-item"><span data-e2e="comment-username-2">r${index}</span>
+             <p data-e2e="comment-level-2"><span>Resposta ${index}</span></p></div>`);
+          button.remove();
+        };
+        item.append(button);
+      });
+      const send = window.__accessibleTransport.runtime.sendMessage;
+      window.clicks = 0;
+      window.__accessibleTransport.runtime.sendMessage = message =>
+        message.type === 'accessible-reels-trusted-click' && ++window.clicks > 10
+          ? Promise.resolve({ok: false}) : send(message);
+    }''')
+    comments = page.evaluate("command('comments')")['comments']
+    assert len(page.evaluate('window.pressed')) == 8
+    assert page.evaluate('window.clicks') <= 10
+    texts = [item['text'] for item in comments]
+    assert texts.count('[Resposta] r0: Resposta 0') == 1
+    # Each reply stays right under the comment it answers.
+    assert texts.index('[Resposta] r0: Resposta 0') == texts.index('ana: Primeiro comentário') + 1
+    assert texts.index('[Resposta] r1: Resposta 1') == texts.index('autor0: Comentário 0') + 1
+    assert not page.locator('#panel').is_visible()
+
+
+def test_tiktok_reply_does_not_answer_a_comment_that_only_starts_the_same(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    result = page.evaluate("command('post_comment', {text: 'Concordo', replyTo: 'x', replyText: 'ana: Primeiro'})")
+    assert result['ok'] is False
+    assert 'não está mais disponível' in result['error']
+    assert page.evaluate('window.typed') == []
+    assert page.evaluate('window.sentTo') is None
+
+
+def test_tiktok_reply_ignores_an_id_that_now_marks_another_comment(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    comments = {item['text']: item for item in page.evaluate("command('comments')")['comments']}
+    ana, bia = comments['ana: Primeiro comentário'], comments['bia: Segundo comentário']
+    # TikTok rebuilt the panel and the id read before is now on another comment.
+    page.evaluate('''([a, b]) => {
+      const first = document.querySelector(`[data-accessible-reels-comment-id="${a}"]`);
+      const second = document.querySelector(`[data-accessible-reels-comment-id="${b}"]`);
+      first.setAttribute('data-accessible-reels-comment-id', b);
+      second.setAttribute('data-accessible-reels-comment-id', a);
+    }''', [ana['id'], bia['id']])
+    result = page.evaluate("t => command('post_comment', {text: 'Concordo', replyTo: t.id, replyText: t.text})", ana)
+    assert result == {'ok': True}
+    assert page.evaluate('window.sentTo') == ['ana']
+
+
+def test_tiktok_comment_is_not_confirmed_by_someone_elses_with_the_same_text(page):
+    page.set_content(TIKTOK_COMMENT_PAGE.replace('<div id="list"></div>',
+                                                 '<div id="list"><div data-e2e="comment-level-1">bia: Concordo</div></div>'))
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    # The site accepts the click and empties the field, but never lists this comment.
+    page.evaluate('''() => document.getElementById('post').onclick = () => {
+      document.querySelector('[data-e2e=comment-input] [contenteditable]').textContent = '';
+      window.published = 1;
+    }''')
+    result = page.evaluate("command('post_comment', {text: 'Concordo'})")
+    assert result['ok'] is False
+    assert 'não foi confirmado' in result['error']
 
 
 def test_tiktok_comment_ids_never_repeat_after_the_list_is_rebuilt(page):
@@ -1882,3 +1982,28 @@ def test_live_chat_fails_gracefully_outside_live(page):
     res_toggle = page.evaluate("command('toggle_live_chat')")
     assert res_toggle["ok"] is False
     assert "Você não está em uma live." in res_toggle["error"]
+
+
+TIKTOK_EMPTY_COMMENTS_PAGE = TIKTOK_COMMENT_PAGE.replace(
+    '<div data-e2e="comment-level-1">ana: Primeiro comentário</div>', '<p class="css-x-DivCommentEmpty">{notice}</p>'
+).replace('>Comentários</div>\n  </article>', '>Comentários</div>\n    {counter}\n  </article>')
+
+
+@pytest.mark.parametrize('counter, notice, ok, expected', [
+    ('<strong data-e2e="comment-count">1.234</strong>', '', False, 'mostra 1.234 comentários'),
+    ('<strong data-e2e="comment-count">0</strong>', '', True, 'none'),
+    ('', 'Seja o primeiro a comentar!', True, 'none'),
+    ('<strong data-e2e="comment-count">12</strong>', 'Os comentários estão desativados', False, 'desativados'),
+    ('', '', True, 'unknown'),
+])
+def test_tiktok_empty_comments_say_why_they_are_empty(page, counter, notice, ok, expected):
+    assert '{counter}' in TIKTOK_EMPTY_COMMENTS_PAGE
+    page.set_content(TIKTOK_EMPTY_COMMENTS_PAGE.replace('{counter}', counter).replace('{notice}', notice))
+    install_embedded_tiktok(page)
+    result = page.evaluate("command('comments')")
+    assert result['ok'] is ok, result
+    if ok:
+        assert (result['comments'], result['empty']) == ([], expected)
+    else:
+        assert expected in result['error']
+    assert not page.locator('#panel').is_visible()
