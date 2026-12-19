@@ -208,6 +208,21 @@ def test_tiktok_comment_is_typed_by_the_application_and_confirmed(page):
     assert page.evaluate('window.typed') == ['Comentário novo']
     assert page.evaluate('window.published') == 1
     assert page.locator('#list').inner_text() == 'eu: Comentário novo'
+    # Left open: TikTok shows the new comment only in the panel it was published in.
+    assert page.locator('#panel').is_visible()
+
+
+def test_the_list_read_after_publishing_has_the_new_comment_without_reopening(page):
+    page.set_content(TIKTOK_COMMENT_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    assert page.evaluate("command('post_comment', {text: 'Comentário novo'})") == {'ok': True}
+    # Opened again, the panel would ask the server, which does not list it yet.
+    page.evaluate('''() => document.querySelector('[data-e2e=comment-icon]').addEventListener(
+      'click', () => { window.reopened = true; document.getElementById('list').innerHTML = ''; })''')
+    result = page.evaluate("command('comments')")
+    assert page.evaluate('window.reopened') is None
+    assert 'eu: Comentário novo' in [row['text'] for row in result['comments']]
     assert not page.locator('#panel').is_visible()
 
 
