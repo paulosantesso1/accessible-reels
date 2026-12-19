@@ -238,6 +238,24 @@ class SliderAccessible(wx.Accessible):
         return (wx.ACC_OK, self.value) if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
 
 
+class TextAccessible(wx.Accessible):
+    """The name the screen reader reads for the description and the author.
+
+    A native button tells the screen reader each time its text changes, and the
+    reader then speaks the new text if the button has the focus: every next video
+    would read its whole description. The name given here stays as it was while
+    the button keeps the focus and takes the new text when the focus comes back,
+    as the former link did. Alt+D still reads the description at any moment.
+    """
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.name = window.GetLabelText()
+
+    def GetName(self, childId):
+        return (wx.ACC_OK, self.name) if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
+
+
 def turn_page(book, index, tabs):
     """Show another screen without taking the focus away from the tabs above it.
 
@@ -317,7 +335,13 @@ class PlayerPanelMixin:
                 user32 = ctypes.windll.user32
                 user32.SetWindowLongW(handle, -16, user32.GetWindowLongW(handle, -16) | 0x2000)
             control.Bind(wx.EVT_BUTTON, lambda event, c=control: self._player_invoke(c))
-            return add(control, action, parent_sizer)
+            control.accessible = TextAccessible(control)
+            control.SetAccessible(control.accessible)
+            # Bound after add(): wx runs the last binding first, so the name is the
+            # current text before anything else handles the focus.
+            add(control, action, parent_sizer)
+            control.Bind(wx.EVT_SET_FOCUS, self._text_button_focused)
+            return control
 
         def slider(parent, name, kind, parent_sizer):
             parent_sizer.Add(wx.StaticText(parent, label=name), 0, wx.LEFT | wx.TOP, 4)
@@ -599,6 +623,10 @@ class PlayerPanelMixin:
         if control.GetLabelText() == text:
             return
         control.SetLabelText(text)
+        accessible = getattr(control, 'accessible', None)
+        if isinstance(accessible, TextAccessible) and wx.Window.FindFocus() is not control:
+            # With the focus on it, the name waits: a new video is not read by itself.
+            accessible.name = text
         # The button wraps its text only inside the height it is given.
         width = max(control.GetParent().GetClientSize().width - 24, 200)
         dc = wx.ClientDC(control)
@@ -640,6 +668,12 @@ class PlayerPanelMixin:
             self._read_player_position()
         elif control in (self.actions_button, self.play_button):
             self._read_player_states(control)
+
+    def _text_button_focused(self, event):
+        event.Skip()
+        # Reached again: it reads the text it shows now.
+        control = event.GetEventObject()
+        control.accessible.name = control.GetLabelText()
 
     def _player_slider_blur(self, event):
         event.Skip()
