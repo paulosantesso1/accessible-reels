@@ -621,6 +621,20 @@ def test_embedded_copy_link_uses_matching_tiktok_page_state(page):
     assert result['link'] == 'https://www.tiktok.com/@correto/video/333'
 
 
+def test_tiktok_author_shown_as_unreadable_characters_comes_from_the_profile_link(page):
+    # December 2026: the feed showed the name as "@" and a row of U+FFF4.
+    page.set_content('''
+      <article>
+        <a href="/@ana_lima"><span data-e2e="video-author-uniqueid">@\ufff4 \ufff4 \ufff4:\ufff4</span></a>
+        <div data-e2e="video-desc">Gato tocando piano</div>
+        <video id="active" style="width:300px;height:300px"></video>
+      </article>
+    ''')
+    install_embedded_tiktok(page)
+    result = page.evaluate("command('refresh_info')")
+    assert (result['author'], result['profile_url']) == ('@ana_lima', 'https://www.tiktok.com/@ana_lima')
+
+
 def test_embedded_copy_link_uses_tiktok_share_when_no_canonical_link_is_available(page):
     page.set_content('''
       <article>

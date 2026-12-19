@@ -1123,7 +1123,10 @@
     let author = query([
       "[data-e2e=video-author-uniqueid]", "[data-e2e=browse-username]",
     ]);
-    author ||= profile ? `@${profile.handle}` : "";
+    // The feed may show the name as "@" and a row of unreadable characters
+    // (December 2026: U+FFF4); the profile link's handle is read instead.
+    const readable = /[\p{L}\p{N}\p{S}]/u.test(author.replace(/[\p{Cn}\p{Co}\p{Cs}\p{Cf}]/gu, ""));
+    if (!readable) author = profile ? `@${profile.handle}` : "";
     if (author && !author.startsWith("@")) author = `@${author}`;
     const description = query([
       "[data-e2e=video-desc]", "[data-e2e=browse-video-desc]",
