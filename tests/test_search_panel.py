@@ -231,6 +231,26 @@ def test_the_list_opens_with_the_first_results_and_keeps_loading():
                                          'Use as setas para escolher e Enter para abrir.')
 
 
+def test_a_profile_list_takes_the_focus_as_a_tab_list_and_plays_its_sound():
+    frame, worker = search_frame()
+    frame.platform_data['TikTok']['profile_list'] = True
+    frame._take_focus_for_list.return_value = 'Seta para baixo entra na lista. '
+    with patch('ui.search_panel.play_sound') as sound:
+        MainFrame._search_update(frame, worker, 'TikTok', raw(20), False)
+    frame._take_focus_for_list.assert_called_once_with()
+    frame.results_list.SetFocus.assert_not_called()
+    sound.assert_called_once_with('lista')
+    frame.status.assert_called_once_with('Seta para baixo entra na lista. 20 primeiros vídeos. '
+                                         'O restante carrega sozinho. Use as setas para escolher e Enter para abrir.')
+
+
+def test_a_profile_still_loading_counts_its_videos():
+    frame, worker = search_frame()
+    frame.platform_data['TikTok']['profile_list'] = True
+    MainFrame._search_update(frame, worker, 'TikTok', raw(5), False)
+    frame.SetStatusText.assert_called_once_with('Carregando o perfil no TikTok: 5 vídeos...')
+
+
 def test_later_results_join_the_list_without_moving_the_focus_or_talking():
     shown = [SearchResult(**item) for item in raw(20)]
     frame, worker = search_frame(shown)
@@ -471,6 +491,38 @@ def test_up_on_a_tab_list_goes_back_to_the_tabs(screen):
     moved = tab_list_keys(screen, 0)
     screen._search_key(key_event(wx.WXK_UP), screen.results_list)
     assert moved == [screen.player_tabs]
+
+
+def profile_list_keys(screen, loading=True):
+    screen._show_list_screen()
+    screen.platform_data['TikTok']['profile_list'] = True
+    screen.activities.GetSelection = Mock(return_value=2)
+    screen.status, screen._search_loading = Mock(), loading
+    moved = []
+    for control in (screen.player_tabs, screen.query_field, screen.results_list,
+                    screen.load_more_button, screen.feed_button):
+        control.SetFocus = lambda c=control: moved.append(c)
+    return moved
+
+
+def test_down_on_a_profile_list_still_loading_stays_and_says_so(screen):
+    moved = profile_list_keys(screen)
+    assert screen._search_key(key_event(wx.WXK_DOWN), screen.results_list) is True
+    assert moved == []
+    screen.status.assert_called_once_with('A lista ainda está carregando.')
+
+
+def test_down_from_the_field_reaches_a_profile_list_still_loading(screen):
+    moved = profile_list_keys(screen)
+    screen._search_key(key_event(wx.WXK_DOWN), screen.query_field)
+    assert moved == [screen.results_list]
+
+
+def test_an_empty_search_list_is_still_passed_over(screen):
+    moved = profile_list_keys(screen, loading=False)
+    screen.platform_data['TikTok'].pop('profile_list')
+    screen._search_key(key_event(wx.WXK_DOWN), screen.query_field)
+    assert screen.results_list not in moved
 
 
 def test_arrows_walk_a_tab_list_and_leave_only_at_its_edges(screen):

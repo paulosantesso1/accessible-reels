@@ -201,17 +201,22 @@ class SearchPanelMixin:
             if active:
                 self._show_library_results(results, first)
                 self.load_more_button.Enable()
+        hint = ''
         if first:
             data['result_index'] = 0
-            self.results_list.SetFocus()
+            if profile:
+                # As a tab's list: the focus comes only from where the list was awaited.
+                hint = self._take_focus_for_list()
+            else:
+                self.results_list.SetFocus()
             play_sound('lista')
         if first or finished:
             self._set_search_loading(False)
         if finished:
-            self._list_news(name, search_done_message(
+            self._list_news(name, hint + search_done_message(
                 len(results), None if first else len(results) - worker.shown, profile=profile))
         elif first:
-            self.status(f'{len(results)} primeiros {many}. O restante carrega sozinho. '
+            self.status(f'{hint}{len(results)} primeiros {many}. O restante carrega sozinho. '
                         'Use as setas para escolher e Enter para abrir.')
         else:
             self.SetStatusText(f'Carregando {many}: {len(results)}...')
@@ -268,6 +273,14 @@ class SearchPanelMixin:
         self._set_search_loading(True)
         self.status('Carregando mais resultados...')
 
+    def _awaited_list(self):
+        """A list asked for by itself (a tab's, or a profile's) and still empty while it loads.
+
+        Unlike an empty search list, it is where the person is waiting: the arrows stay on it.
+        """
+        own = getattr(self, '_list_kind', None) or self.platform_data.get(self._active_name, {}).get('profile_list')
+        return bool(own) and not self.results_list.GetCount() and getattr(self, '_search_loading', False) is True
+
     def _search_controls(self):
         """Controls that can take the focus now, top to bottom."""
         controls = (getattr(self, 'player_tabs', None), self.query_field, self.results_list,
@@ -292,9 +305,9 @@ class SearchPanelMixin:
         if focused not in controls:
             return False
         offset = -1 if key == wx.WXK_UP else 1
-        if (offset > 0 and focused is self.results_list and not self.results_list.GetCount()
-                and getattr(self, '_list_kind', None) and getattr(self, '_search_loading', False) is True):
-            # Below a tab's list there is nothing else: say why it is still empty.
+        if offset > 0 and focused is self.results_list and self._awaited_list():
+            # The list is what the person is waiting for: say why it is still empty
+            # instead of moving on to the buttons below it.
             self.status('A lista ainda está carregando.')
             return True
         if focused is self.results_list:
@@ -305,7 +318,7 @@ class SearchPanelMixin:
         index = controls.index(focused) + offset
         if 0 <= index < len(controls):
             if (controls[index] is self.results_list and not self.results_list.GetCount()
-                    and getattr(self, '_list_kind', None) is None):
+                    and getattr(self, '_list_kind', None) is None and not self._awaited_list()):
                 # An empty search list has nothing to read; go past it.
                 index += offset
             controls[index].SetFocus()
