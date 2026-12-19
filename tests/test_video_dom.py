@@ -264,6 +264,50 @@ def test_tiktok_comment_is_confirmed_as_tiktok_shows_it(page, text, shown):
     assert page.evaluate("text => command('post_comment', {text})", text) == {'ok': True}
 
 
+def install_comment_answer(page, answer):
+    """Publicar sends TikTok's publish request, answered with `answer`, and lists
+    nothing: only the server's answer can tell what happened."""
+    page.set_content(TIKTOK_COMMENT_PAGE)
+    page.evaluate('''answer => {
+      window.fetch = async () => new Response(JSON.stringify(answer), {headers: {'content-type': 'application/json'}});
+      document.getElementById('post').onclick = () => {
+        window.published = 1;
+        fetch('https://www.tiktok.com/api/comment/publish/?aweme_id=1&text=x');
+      };
+    }''', answer)
+    page.evaluate(Path('ui/web_scripts/media_capture.js').read_text(encoding='utf-8'))
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+
+
+def test_tiktok_comment_accepted_by_the_server_is_confirmed_without_showing_on_the_page(page):
+    install_comment_answer(page, {'status_code': 0, 'comment': {'cid': '1'}})
+    assert page.evaluate("command('post_comment', {text: 'Comentário novo'})") == {'ok': True}
+    # Only the endpoint and the outcome are kept, never the text.
+    assert set(page.evaluate('window.__accessibleCommits[0]')) == {'path', 'action', 'ok', 'at'}
+
+
+@pytest.mark.parametrize('answer, error', [
+    ({'status_code': 3001, 'status_msg': 'Você está comentando rápido demais'},
+     'O TikTok recusou o comentário: Você está comentando rápido demais'),
+    ({'status_code': 3001}, 'O TikTok recusou o comentário. Nada foi publicado.'),
+])
+def test_tiktok_comment_refused_by_the_server_says_so(page, answer, error):
+    install_comment_answer(page, answer)
+    result = page.evaluate("command('post_comment', {text: 'Comentário novo'})")
+    assert (result['ok'], result['error']) == (False, error)
+
+
+def test_tiktok_comment_whose_click_sent_nothing_says_where_it_stopped(page):
+    install_comment_answer(page, {'status_code': 0})
+    page.evaluate("document.getElementById('post').onclick = () => {}")
+    result = page.evaluate("command('post_comment', {text: 'Comentário novo'})")
+    assert result['error'] == 'O envio não foi confirmado. Confira os comentários antes de tentar novamente.'
+    # The log learns the click sent nothing, never what was written.
+    assert result['details'] == {'publish_answered': False, 'field_still_filled': True,
+                                 'post_still_enabled': True, 'shown_before': 0, 'shown_after': 0}
+
+
 def test_initial_details_refresh_waits_for_delayed_video(page):
     page.set_content('<main id="player"></main>')
     install_embedded_tiktok(page)

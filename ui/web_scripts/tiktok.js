@@ -2423,14 +2423,35 @@
         // appear once more than it did before Publicar.
         const withText = () => shown().filter(row => row.includes(text)).length;
         const before = withText();
+        const clickedAt = Date.now();
         await trustedClick(post);
-        const deadline = Date.now() + 5000;
+        // TikTok's answer to the publish request decides when there is one: the
+        // page may show the comment differently from how it was typed, or late.
+        const answer = () => [...(window.__accessibleCommits || [])].reverse()
+          .find(entry => entry.path.includes("/comment/publish") && entry.at >= clickedAt);
+        const deadline = Date.now() + 8000;
         while (Date.now() < deadline) {
           await sleep(200);
+          const commit = answer();
+          if (commit?.ok) return {};
+          if (commit) {
+            throw new Error(commit.message
+              ? `O TikTok recusou o comentário: ${commit.message}`
+              : "O TikTok recusou o comentário. Nada foi publicado.");
+          }
           if (sameVideo() && !(editor.isConnected && normalizedText(editor.textContent)) &&
               withText() > before) return {};
         }
-        throw new Error("O envio não foi confirmado. Confira os comentários antes de tentar novamente.");
+        const unconfirmed = new Error("O envio não foi confirmado. Confira os comentários antes de tentar novamente.");
+        // Where it stopped, without the comment's text: no publish request answered
+        // means the click sent nothing; a field still holding the text says the same.
+        unconfirmed.details = {
+          publish_answered: false,
+          field_still_filled: Boolean(editor.isConnected && normalizedText(editor.textContent)),
+          post_still_enabled: Boolean(post.isConnected && enabledControl(post)),
+          shown_before: before, shown_after: withText(),
+        };
+        throw unconfirmed;
       } finally {
         // Same reasoning as the "comments" handler: don't let a failed close
         // mask a comment that was already confirmed as posted above.
