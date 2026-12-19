@@ -1883,6 +1883,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         # Checked while the dialog is still open: closed, the focus returning
         # to the window would cut the error off, and the text would be lost.
         dialog = event.GetEventObject().GetTopLevelParent()
+        # GetValue() keeps the text the dialog had when it opened until OK finishes:
+        # read here, every link was empty and "invalid". This copies the field first.
+        dialog.TransferDataFromWindow()
         try:
             parse_video_link(dialog.GetValue())
         except VideoControlError as error:
