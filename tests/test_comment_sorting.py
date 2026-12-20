@@ -7,8 +7,8 @@ import pytest
 import wx
 
 from ui.app_frame import MainFrame, comment_details_text
-from ui.comment_sorting import (COMMENT_ORDERS, comment_age, comment_time_text, like_count, order_has_data,
-                                sort_comments)
+from ui.comment_sorting import (COMMENT_ORDERS, comment_age, comment_time_text, find_posted_comment, like_count,
+                                order_has_data, sort_comments)
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 HOUR, DAY = 3600, 86400
@@ -258,3 +258,14 @@ def test_the_order_box_is_the_first_stop_of_the_tab_cycle():
     frame = Mock()
     controls = MainFrame._comment_focus_controls(frame)
     assert controls[:2] == (frame.comment_order_choice, frame.comments_list)
+
+
+@pytest.mark.parametrize('listed, posted, expected', [
+    ('eu: Oi  tudo bem', 'oi tudo bem', 0),
+    ('[Resposta] eu: @ana Concordo', 'Concordo', 0),
+    ('↳ eu: Concordo', 'Concordo', 0),
+    ('joão: tá ok', 'ok', None),
+    ('eu: Oi', '   ', None),
+])
+def test_posted_comment_is_found_only_by_its_whole_text(listed, posted, expected):
+    assert find_posted_comment([{'id': '1', 'text': listed}], posted) == expected
