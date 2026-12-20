@@ -1055,12 +1055,23 @@
         if (!sameReel()) throw new Error("O Reel mudou. O comentário não foi enviado.");
         // Someone else's comment with the same words is not this one: the text must
         // appear once more than it did before Publicar.
-        const withText = () => commentRows(dialog).filter(row => row.text.includes(cleanText)).length;
+        // Counted on the rows themselves, not on commentRows, which keeps one row per
+        // text: the same words published twice must count twice. A row holding
+        // another row with the words (a comment and its replies) is not counted.
+        // The panel may be drawn again after Publicar, so the one on screen counts.
+        const withText = () => {
+          const shown = commentDialog() || dialog;
+          commentRows(shown);
+          const rows = [...shown.querySelectorAll("[data-accessible-reels-comment-id]")]
+            .filter(row => norm(commentText(row)).includes(cleanText));
+          return rows.filter(row => !rows.some(other => other !== row && row.contains(other))).length;
+        };
         const before = withText();
         await click(post);
-        await waitFor(() => sameReel() && editor.isConnected && norm(editor.value) === "" &&
+        // A field Instagram swapped after publishing is not a field still holding the text.
+        await waitFor(() => sameReel() && !(editor.isConnected && norm(editor.value)) &&
           withText() > before,
-          "O envio não foi confirmado. Confira no Instagram antes de tentar novamente.", 5000);
+          "O envio não foi confirmado. Confira no Instagram antes de tentar novamente.", 8000);
         leftoverMention = null;
         return {};
       } catch (error) {
