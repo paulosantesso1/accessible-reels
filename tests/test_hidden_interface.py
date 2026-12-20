@@ -167,3 +167,13 @@ def test_a_download_reading_from_the_page_keeps_it_open():
     client.close.assert_not_called()
     view.Destroy.assert_not_called()
     host.status.assert_called_once_with('Aguarde o download terminar.')
+
+
+@pytest.mark.parametrize('hidden, expected', [
+    (True, 'Interface oculta: Alt+O mostra os controles; F6 entra na página.'),
+    (False, 'Use os controles ou F6 para acessar a página.'),
+])
+def test_opening_a_platform_says_how_to_reach_the_video(hidden, expected):
+    host = frame(hidden=hidden)
+    host._hidden_interface_hint.side_effect = lambda: MainFrame._hidden_interface_hint(host)
+    assert MainFrame._player_hint(host, 'Use os controles ou F6 para acessar a página.') == expected

@@ -427,6 +427,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             ('Ativar ou desativar rolagem automática', 'toggle_auto_scroll'),
         ]:
             self._append_menu_item(player, label, lambda event, a=action: self.dispatch(a), key(action))
+        # Called directly: it changes this window, not the page, so it is no page action.
+        # Also the way back to the controls when the interface is hidden.
+        self._append_menu_item(player, 'Ocultar ou mostrar a interface', lambda event: self.toggle_interface(),
+                               key('toggle_interface'))
         bar.Append(player, '&Player')
 
         actions = wx.Menu()
@@ -1791,7 +1795,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._refresh_session_controls()
         self.panel.Layout()
         self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
-                    else f'{name} aberto. Use os controles ou F6 para entrar na página.')
+                    else f'{name} aberto. {self._player_hint("Use os controles ou F6 para entrar na página.")}')
+
+    def _player_hint(self, usual):
+        """What to do next with a platform open: with the interface hidden there
+        are no controls to use, so the way back to them is said instead."""
+        return self._hidden_interface_hint() if getattr(self, 'interface_hidden', False) else usual
 
     def open_network(self, event=None, *, url=None, after_load=None, quiet=False):
         if self._closing_app:
@@ -1852,7 +1861,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.panel.Layout()
         if not quiet:
             # Opened to list videos: the caller says what is being loaded instead.
-            self.status(f'{name} na janela do aplicativo. Use os controles ou F6 para acessar a página.')
+            self.status(f'{name} na janela do aplicativo. '
+                        f'{self._player_hint("Use os controles ou F6 para acessar a página.")}')
 
     def _close_platforms(self):
         """Close every platform page, leaving the app as before any was opened.

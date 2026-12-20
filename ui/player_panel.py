@@ -260,6 +260,21 @@ class TextAccessible(wx.Accessible):
         return (wx.ACC_OK, f'{self.prefix}: {self.name}') if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
 
 
+class NameAccessible(wx.Accessible):
+    """A name read from its source each time it is asked for.
+
+    A plain panel has no name of its own for the screen reader; SetName alone
+    may not reach it.
+    """
+
+    def __init__(self, window, name):
+        super().__init__(window)
+        self.read_name = name
+
+    def GetName(self, childId):
+        return (wx.ACC_OK, self.read_name()) if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
+
+
 def turn_page(book, index, tabs):
     """Show another screen without taking the focus away from the tabs above it.
 
@@ -757,10 +772,20 @@ class PlayerPanelMixin:
         """An empty page: nothing to walk through, only the shortcuts."""
         page = wx.Panel(self.activities, style=wx.WANTS_CHARS)
         page.SetName('Interface oculta')
+        # Reached with nothing on it: its name says how to bring the controls back,
+        # with the shortcut in use at that moment.
+        page.accessible = NameAccessible(page, self._hidden_interface_hint)
+        page.SetAccessible(page.accessible)
         self.activities.AddPage(page, 'Interface oculta')
         self.hidden_page_panel = page
         self.hidden_page = self.activities.GetPageCount() - 1
         self._interface_return_page = 0
+
+    def _hidden_interface_hint(self):
+        """How to get the controls back while the interface is hidden."""
+        value = self.shortcuts.get('toggle_interface', '')
+        way = display_shortcut(value) if value else 'O menu Player'
+        return f'Interface oculta: {way} mostra os controles; F6 entra na página.'
 
     def _show_player_page(self):
         """Show the Player, or the empty page standing for it while the interface is hidden.

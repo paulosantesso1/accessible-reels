@@ -880,3 +880,15 @@ def test_voltar_carries_the_key_of_the_start_menu(host):
     host.shortcuts = {'back_to_start_menu': 'Alt+M'}
     host._render_player()
     assert host.back_button.GetLabel() == 'Voltar Alt+M'
+
+
+def test_the_hidden_page_says_how_to_bring_the_controls_back(host):
+    host.shortcuts['toggle_interface'] = 'Alt+O'
+    host._build_hidden_page()
+    page = host.hidden_page_panel
+    assert page.accessible.GetName(0) == (
+        wx.ACC_OK, 'Interface oculta: Alt+O mostra os controles; F6 entra na página.')
+    # A shortcut changed or cleared in the settings is what the page says next.
+    host.shortcuts['toggle_interface'] = ''
+    assert page.accessible.GetName(0) == (
+        wx.ACC_OK, 'Interface oculta: O menu Player mostra os controles; F6 entra na página.')
