@@ -547,7 +547,9 @@ class TestNestedRepliesAndPrefixing:
         child_id = child_comment["id"]
 
         # 2. Aciona o comando de responder direcionado ao ID da resposta aninhada
-        reply_res = page.evaluate(f"command('reply_comment', {{id: '{child_id}', text: ''}})")
+        # The comment is chosen by its exact text, as the application sends it.
+        reply_res = page.evaluate("([id, text]) => command('reply_comment', {id, text})",
+                                  [child_id, child_comment["text"]])
         assert reply_res.get("replyTo") is not None
 
         # 3. Confirma que o botão 'Responder' clicado foi o do elemento filho, não do pai
