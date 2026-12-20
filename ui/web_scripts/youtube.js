@@ -755,13 +755,15 @@
                 if (!btn) throw new Error("Não foi possível localizar o botão de comentários.");
                 // Read before opening, while the counter is on the button.
                 const count = shownCommentCount(btn);
-                btn.click();
-                
-                // Espera abrir
+                const expandedPanel = () => document.querySelector(
+                    'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+                // Clicking the button of an open panel would close it (same rule as postComment).
+                if (!expandedPanel()?.querySelector(`#simplebox-placeholder, ${COMMENT_ELEMENTS}`)) btn.click();
+                // Comments of a collapsed panel are still in the page: only the open one counts.
                 let deadline = Date.now() + 3000;
                 while (Date.now() < deadline) {
                     await sleep(200);
-                    if (document.querySelector('ytd-comment-thread-renderer, ytd-comment-renderer')) break;
+                    if (expandedPanel()?.querySelector(COMMENT_ELEMENTS)) break;
                 }
                 
                 const getScrollContainer = () => {
