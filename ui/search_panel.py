@@ -207,7 +207,9 @@ class SearchPanelMixin:
             if profile:
                 # As a tab's list: the focus comes only from where the list was awaited.
                 hint = self._take_focus_for_list()
-            else:
+            elif wx.Window.FindFocus() in (None, self.query_field, self.results_list, self.panel):
+                # From the field where Enter was pressed; someone who went elsewhere
+                # meanwhile, such as the page (F6), stays there.
                 self.results_list.SetFocus()
             play_sound('lista')
         if first or finished:

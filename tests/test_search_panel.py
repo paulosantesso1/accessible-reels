@@ -204,6 +204,13 @@ def use_list_helpers(frame, page=2):
         setattr(frame, name, (lambda method: lambda *args: method(frame, *args))(getattr(MainFrame, name)))
 
 
+@pytest.fixture(autouse=True)
+def focus_in_search_field():
+    """No wx.App here: the focus is where Enter was pressed unless a test says otherwise."""
+    with patch('ui.search_panel.wx.Window.FindFocus', return_value=None) as find:
+        yield find
+
+
 def search_frame(results=(), active='TikTok'):
     worker = Mock(limit=150, shown=len(results), created=time.monotonic())
     frame = Mock(_active_name=active, _closing_app=False, _library_worker=worker,
@@ -229,6 +236,21 @@ def test_the_list_opens_with_the_first_results_and_keeps_loading():
     frame._set_search_loading.assert_called_once_with(False)
     frame.status.assert_called_once_with('20 primeiros resultados. O restante carrega sozinho. '
                                          'Use as setas para escolher e Enter para abrir.')
+
+
+def test_the_first_results_leave_the_focus_where_the_person_went_meanwhile():
+    frame, worker = search_frame()
+    with patch('ui.search_panel.wx.Window.FindFocus', return_value=Mock(name='page')):
+        MainFrame._search_update(frame, worker, 'TikTok', raw(20), False)
+    frame._show_library_results.assert_called_once()
+    frame.results_list.SetFocus.assert_not_called()
+
+
+def test_the_first_results_take_the_focus_from_the_search_field():
+    frame, worker = search_frame()
+    with patch('ui.search_panel.wx.Window.FindFocus', return_value=frame.query_field):
+        MainFrame._search_update(frame, worker, 'TikTok', raw(20), False)
+    frame.results_list.SetFocus.assert_called_once_with()
 
 
 def test_a_profile_list_takes_the_focus_as_a_tab_list_and_plays_its_sound():

@@ -55,7 +55,9 @@ def test_the_list_sound_plays_once_when_the_search_list_opens():
     frame = Mock(_active_name='TikTok', _closing_app=False, _library_worker=worker,
                  platform_data={'TikTok': {'results': ()}})
     on_list_screen(frame)
-    with patch('ui.search_panel.play_sound') as play:
+    # The focus is in the search field, where Enter was pressed.
+    with patch('ui.search_panel.play_sound') as play, \
+         patch('ui.search_panel.wx.Window.FindFocus', return_value=None):
         MainFrame._search_update(frame, worker, 'TikTok', results(20), False)
         MainFrame._search_update(frame, worker, 'TikTok', results(40), True)
     play.assert_called_once_with('lista')
