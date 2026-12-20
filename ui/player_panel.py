@@ -624,8 +624,11 @@ class PlayerPanelMixin:
             return
         control.SetLabelText(text)
         accessible = getattr(control, 'accessible', None)
-        if isinstance(accessible, TextAccessible) and wx.Window.FindFocus() is not control:
+        if isinstance(accessible, TextAccessible) and (
+                wx.Window.FindFocus() is not control or accessible.name == LOADING_TEXT):
             # With the focus on it, the name waits: a new video is not read by itself.
+            # "Carregando vídeo..." is the exception: the person landed here waiting
+            # for this text, and keeping it would claim a load that already ended.
             accessible.name = text
         # The button wraps its text only inside the height it is given.
         width = max(control.GetParent().GetClientSize().width - 24, 200)

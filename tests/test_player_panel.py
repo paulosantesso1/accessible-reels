@@ -366,6 +366,17 @@ def test_a_new_video_does_not_rename_the_focused_description_for_the_screen_read
     assert host.author_link.accessible.GetName(0) == (wx.ACC_OK, '@bia')
 
 
+def test_the_focused_description_stops_saying_it_loads_once_the_video_arrives(host):
+    host.platform_data['TikTok']['player_loading'] = True
+    host._render_player()
+    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, LOADING_TEXT)
+    with patch('ui.player_panel.wx.Window.FindFocus', return_value=host.description_link):
+        host.platform_data['TikTok'].pop('player_loading')
+        host.platform_data['TikTok'].update(description='Gato tocando piano')
+        host._render_player()
+    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, 'Gato tocando piano')
+
+
 def test_the_description_reached_again_reads_the_video_on_screen(host):
     host.platform_data['TikTok'].update(description='primeiro vídeo')
     host._render_player()
