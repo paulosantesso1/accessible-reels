@@ -20,7 +20,7 @@ from webview_runtime import backend_version
 from ui.webview_focus import EmbeddedFocusMixin
 from ui.download_controls import DownloadControlsMixin
 from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVAILABLE, comment_time_text,
-                                order_has_data, sort_comments)
+                                find_posted_comment, order_has_data, sort_comments)
 from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_result
 from ui.search_panel import SEARCH_HELP, SearchPanelMixin, merge_search_results, search_done_message
 from ui.start_menu import StartMenuMixin
@@ -427,6 +427,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             ('Ativar ou desativar rolagem automática', 'toggle_auto_scroll'),
         ]:
             self._append_menu_item(player, label, lambda event, a=action: self.dispatch(a), key(action))
+        # Called directly: it changes this window, not the page, so it is no page action.
+        # Also the way back to the controls when the interface is hidden.
+        self._append_menu_item(player, 'Ocultar ou mostrar a interface', lambda event: self.toggle_interface(),
+                               key('toggle_interface'))
         bar.Append(player, '&Player')
 
         actions = wx.Menu()
@@ -1078,15 +1082,21 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                             if item.get('id') == target['id'] and item.get('text') == target['text'])
             if position != target.get('index'):
                 self._set_reply_target({**target, 'index': position})
-        focus_text = data.pop('focus_comment_text', None)
-        if focus_text and self._comment_items:
-            clean_posted = focus_text.strip().lower()
-            selected_index = next(
-                (i for i, item in enumerate(self._comment_items)
-                 if clean_posted in item.get('text', '').lower()),
-                0,
-            )
+        # Only the comments screen on view answers for a published comment: a list
+        # refreshed elsewhere must not move the focus to it.
+        focus_text = data.get('focus_comment_text')
+        if focus_text and self.activities.GetSelection() == 1:
+            data.pop('focus_comment_text', None)
         else:
+            focus_text = None
+        self._posted_comment_found = None
+        found = find_posted_comment(self._comment_items, focus_text) if focus_text else None
+        if focus_text and self._comment_items:
+            self._posted_comment_found = found is not None
+        if found is not None:
+            selected_index = found
+        else:
+            # Not found: the selection stays where it was, not on someone else's comment.
             selected_index = next(
                 (index for index, item in enumerate(self._comment_items) if item.get('id') == selected_id),
                 0,
@@ -1785,7 +1795,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._refresh_session_controls()
         self.panel.Layout()
         self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
-                    else f'{name} aberto. Use os controles ou F6 para entrar na página.')
+                    else f'{name} aberto. {self._player_hint("Use os controles ou F6 para entrar na página.")}')
+
+    def _player_hint(self, usual):
+        """What to do next with a platform open: with the interface hidden there
+        are no controls to use, so the way back to them is said instead."""
+        return self._hidden_interface_hint() if getattr(self, 'interface_hidden', False) else usual
 
     def open_network(self, event=None, *, url=None, after_load=None, quiet=False):
         if self._closing_app:
@@ -1846,7 +1861,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self.panel.Layout()
         if not quiet:
             # Opened to list videos: the caller says what is being loaded instead.
-            self.status(f'{name} na janela do aplicativo. Use os controles ou F6 para acessar a página.')
+            self.status(f'{name} na janela do aplicativo. '
+                        f'{self._player_hint("Use os controles ou F6 para acessar a página.")}')
 
     def _close_platforms(self):
         """Close every platform page, leaving the app as before any was opened.
@@ -1941,6 +1957,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _platform_error(self, platform, message):
         logger.warning('Platform error: platform=%s message=%s', platform, message)
         data = self.platform_data.get(platform, {})
+        # A refresh that failed must not leave a published comment to be announced
+        # later, nor to pull the focus into a list drawn for another command.
+        data.pop('comment_posted', None)
+        data.pop('focus_comment_text', None)
         if not data.get('results'):
             # A profile that never listed anything is not the list on screen.
             data.pop('profile_list', None)
@@ -2531,16 +2551,20 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             data['focus_comment_text'] = posted_text
             message = f"{data['comment_posted']} Atualizando a lista de comentários."
             wx.CallAfter(self.dispatch, 'open_comments')
-        elif action == 'open_comments' and active and not data.get('comments') and not focus_entry:
+        elif action == 'open_comments' and active and data.get('comment_posted') and self.activities.GetSelection() != 1:
+            # The person left the comments while the list was refreshed: no screen change.
+            data.pop('comment_posted', None)
+            data.pop('focus_comment_text', None)
+            self.SetStatusText('Lista de comentários atualizada.')
+            return
+        elif (action == 'open_comments' and active and not data.get('comments') and not focus_entry
+              and not data.get('comment_posted')):
             # Nothing to read: the comments screen would only hold an empty list, so
             # the person stays in the player. Alt+V still opens it to write the first one.
             message = comments_loaded_message(0, result.get('empty'))
             if result.get('empty') == 'none':
                 message += f" {action_shortcut('write_comment', self.shortcuts)} escreve o primeiro."
             data.pop('focus_comment_text', None)
-            posted = data.pop('comment_posted', None)
-            if posted:
-                message = f'{posted} {message}'
             if self.activities.GetSelection() == 1 and self._show_player_page():
                 # Back where the person was in the player, without the player's own
                 # announcement covering why the list is empty.
@@ -2556,24 +2580,23 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
             if order in ORDER_UNAVAILABLE and getattr(self, '_comment_items', None):
                 message += ' ' + (ORDER_ANNOUNCEMENTS[order] if order_has_data(self._comment_items, order)
                                   else ORDER_UNAVAILABLE[order])
-            focus_text = data.pop('focus_comment_text', None)
+            posted = data.pop('comment_posted', None)
             if focus_entry:
                 self.comment_entry.SetFocus()
                 message += ' Escreva o comentário e pressione Enter para publicar.'
-            else:
-                if focus_text and getattr(self, '_comment_items', None):
-                    clean_posted = focus_text.strip().lower()
-                    target_idx = next(
-                        (i for i, item in enumerate(self._comment_items)
-                         if clean_posted in item.get('text', '').lower()),
-                        0,
-                    )
-                    self.comments_list.SetSelection(target_idx)
-                    self._show_selected_comment()
+            elif not (posted and not getattr(self, '_comment_items', None)):
+                # The published comment, when listed, was selected as the list was drawn.
+                # An empty list after publishing leaves the person in the field they wrote in.
                 self.comments_list.SetFocus()
-            posted = data.pop('comment_posted', None)
             if posted:
-                message = f'{posted} {message}'
+                # "Publicado" was already said when the network confirmed it; now only
+                # what the refreshed list shows, after the item the focus reached.
+                if getattr(self, '_posted_comment_found', None) is True:
+                    note = 'Seu comentário está selecionado.'
+                else:
+                    note = 'Seu comentário ainda não aparece na lista; a rede pode levar alguns instantes.'
+                self.status(f'{note} {message}', interrupt=False)
+                message = None
         elif action == 'close_comments' and active:
             self.focus_controls()
             return

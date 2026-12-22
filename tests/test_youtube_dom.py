@@ -449,6 +449,25 @@ def test_youtube_comment_does_not_close_a_panel_that_is_already_open(page):
     assert "Comentários" not in page.evaluate("window.clicked")
 
 
+def test_youtube_comments_read_from_a_panel_that_is_already_open(page):
+    install_youtube_comments(page)
+    page.evaluate('''() => {
+      const panel = document.getElementById('yt-panel');
+      panel.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED');
+      document.getElementById('yt-threads').innerHTML =
+        '<ytd-comment-thread-renderer><span id="content-text">Comentário aberto</span></ytd-comment-thread-renderer>';
+      // On YouTube the comments button opens and closes the panel.
+      document.querySelector('#comments-button button').onclick = () => {
+        window.toggled = (window.toggled || 0) + 1;
+        panel.setAttribute('visibility', panel.getAttribute('visibility').endsWith('EXPANDED')
+          ? 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN' : 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED');
+      };
+    }''')
+    result = command(page, 'comments')
+    assert [item['text'] for item in result['comments']] == ['Comentário aberto']
+    assert page.evaluate("window.toggled || 0") == 0
+
+
 def test_youtube_empty_comment_is_refused_without_touching_the_page(page):
     install_youtube_comments(page)
     result = post(page, "   ")

@@ -451,6 +451,30 @@ def test_instagram_comment_is_typed_by_the_application_and_confirmed(page):
     assert not page.locator('[role="dialog"]').is_visible()
 
 
+def test_instagram_comment_is_confirmed_when_publishing_swaps_the_field(page):
+    # Instagram may draw the form again after Publicar: the typed field leaves the page.
+    page.evaluate('''() => {
+      const post = [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === 'Publicar');
+      post.onclick = () => {
+        const old = document.querySelector('[role=dialog] input');
+        const row = document.createElement('div');
+        row.append(document.createElement('time'), document.createTextNode(old.value));
+        post.parentElement.append(row);
+        const fresh = document.createElement('input');
+        fresh.placeholder = 'Adicione um comentário...';
+        old.replaceWith(fresh);
+      };
+    }''')
+    assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}
+
+
+def test_instagram_same_comment_published_again_is_confirmed(page):
+    assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}
+    # The first copy is already in the list; the second must still be told apart.
+    assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}
+    assert page.locator('[role="dialog"]').inner_text().count("Comentário novo") == 2
+
+
 def test_instagram_comment_is_not_published_when_the_field_rejects_the_text(page):
     page.evaluate('''() => {
       const send = window.__accessibleTransport.runtime.sendMessage;

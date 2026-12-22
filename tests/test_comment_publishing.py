@@ -225,15 +225,63 @@ def test_failed_comment_keeps_the_text_and_enables_publish_again(platform):
     frame._platform_error.assert_called_once_with(platform, 'O vídeo mudou. O comentário não foi enviado.')
 
 
+@pytest.mark.parametrize('found, note', [
+    (True, 'Seu comentário está selecionado.'),
+    (False, 'Seu comentário ainda não aparece na lista; a rede pode levar alguns instantes.'),
+])
 @pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
-def test_reloaded_list_announces_the_published_comment(platform):
+def test_reloaded_list_says_where_the_published_comment_is(platform, found, note):
     frame = result_frame(platform)
     frame.current.return_value = Mock()
+    frame.activities.GetSelection.return_value = 1
+    frame._comment_items = ({'id': '1', 'text': 'a'}, {'id': '2', 'text': 'b'})
+    frame._posted_comment_found = found
     frame.platform_data[platform] = {'comment_posted': 'Comentário publicado.'}
     MainFrame._result(frame, platform, 'open_comments', None,
                       {'ok': True, 'comments': [{'id': '1', 'text': 'a'}, {'id': '2', 'text': 'b'}]})
-    frame.status.assert_called_with('Comentário publicado. 2 comentários carregados.')
+    # "Publicado" was said once already; this waits for the item the focus reached.
+    frame.status.assert_called_once_with(f'{note} 2 comentários carregados.', interrupt=False)
     assert 'comment_posted' not in frame.platform_data[platform]
+
+
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+def test_empty_list_after_publishing_keeps_the_person_in_the_comments(platform):
+    frame = result_frame(platform)
+    frame.shortcuts = None
+    frame.current.return_value = Mock()
+    frame.activities.GetSelection.return_value = 1
+    frame._comment_items = ()
+    frame._posted_comment_found = None
+    frame.platform_data[platform] = {'comment_posted': 'Comentário publicado.'}
+    MainFrame._result(frame, platform, 'open_comments', None, {'ok': True, 'comments': [], 'empty': 'unknown'})
+    frame._show_player_page.assert_not_called()
+    frame.comments_list.SetFocus.assert_not_called()
+    message = frame.status.call_args.args[0]
+    assert message.startswith('Seu comentário ainda não aparece na lista')
+    assert 'publicado' not in message.lower()
+
+
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+def test_refresh_after_leaving_the_comments_does_not_bring_them_back(platform):
+    frame = result_frame(platform)
+    frame.activities.GetSelection.return_value = 0
+    frame.platform_data[platform] = {'comment_posted': 'Comentário publicado.', 'focus_comment_text': 'Oi'}
+    MainFrame._result(frame, platform, 'open_comments', None,
+                      {'ok': True, 'comments': [{'id': '1', 'text': 'eu: Oi'}]})
+    frame.activities.SetSelection.assert_not_called()
+    frame.status.assert_not_called()
+    frame.SetStatusText.assert_called_once_with('Lista de comentários atualizada.')
+    assert 'comment_posted' not in frame.platform_data[platform]
+    assert 'focus_comment_text' not in frame.platform_data[platform]
+
+
+@pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
+def test_failed_refresh_forgets_the_published_comment(platform):
+    frame = result_frame(platform)
+    frame.platform_data[platform] = {'comment_posted': 'Comentário publicado.', 'focus_comment_text': 'Oi'}
+    MainFrame._platform_error(frame, platform, 'A rede não confirmou o comando.')
+    assert 'comment_posted' not in frame.platform_data[platform]
+    assert 'focus_comment_text' not in frame.platform_data[platform]
 
 
 NOT_SHOWN = ('Nenhum comentário apareceu na página. Se o vídeo tiver comentários, '

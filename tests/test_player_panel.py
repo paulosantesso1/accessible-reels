@@ -353,6 +353,18 @@ def test_render_shows_details_and_confirmed_names(host):
     assert host.play_button.GetLabel() == 'Pausar'
 
 
+# What each button is and what Enter does comes before its text.
+DESCRIPTION = 'Descrição, Enter abre os comentários: '
+AUTHOR = 'Autor, Enter abre os vídeos do perfil: '
+
+
+def test_the_description_and_the_author_say_what_they_are_and_do(host):
+    host.platform_data['TikTok'].update(author='@ana', description='Gato tocando piano')
+    host._render_player()
+    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, DESCRIPTION + 'Gato tocando piano')
+    assert host.author_link.accessible.GetName(0) == (wx.ACC_OK, AUTHOR + '@ana')
+
+
 def test_a_new_video_does_not_rename_the_focused_description_for_the_screen_reader(host):
     host.platform_data['TikTok'].update(author='@ana', description='primeiro vídeo')
     host._render_player()
@@ -361,9 +373,20 @@ def test_a_new_video_does_not_rename_the_focused_description_for_the_screen_read
         host._render_player()
     # The screen shows the new video; the name read stays until the focus comes back.
     assert host.description_link.GetLabelText() == 'segundo vídeo'
-    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, 'primeiro vídeo')
+    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, DESCRIPTION + 'primeiro vídeo')
     # The author, not focused, already has its new name.
-    assert host.author_link.accessible.GetName(0) == (wx.ACC_OK, '@bia')
+    assert host.author_link.accessible.GetName(0) == (wx.ACC_OK, AUTHOR + '@bia')
+
+
+def test_the_focused_description_stops_saying_it_loads_once_the_video_arrives(host):
+    host.platform_data['TikTok']['player_loading'] = True
+    host._render_player()
+    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, DESCRIPTION + LOADING_TEXT)
+    with patch('ui.player_panel.wx.Window.FindFocus', return_value=host.description_link):
+        host.platform_data['TikTok'].pop('player_loading')
+        host.platform_data['TikTok'].update(description='Gato tocando piano')
+        host._render_player()
+    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, DESCRIPTION + 'Gato tocando piano')
 
 
 def test_the_description_reached_again_reads_the_video_on_screen(host):
@@ -375,7 +398,7 @@ def test_the_description_reached_again_reads_the_video_on_screen(host):
     event = wx.FocusEvent(wx.wxEVT_SET_FOCUS, host.description_link.GetId())
     event.SetEventObject(host.description_link)
     host.description_link.GetEventHandler().ProcessEvent(event)
-    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, 'segundo vídeo')
+    assert host.description_link.accessible.GetName(0) == (wx.ACC_OK, DESCRIPTION + 'segundo vídeo')
     assert host.player_focus_target is host.description_link
 
 
@@ -857,3 +880,15 @@ def test_voltar_carries_the_key_of_the_start_menu(host):
     host.shortcuts = {'back_to_start_menu': 'Alt+M'}
     host._render_player()
     assert host.back_button.GetLabel() == 'Voltar Alt+M'
+
+
+def test_the_hidden_page_says_how_to_bring_the_controls_back(host):
+    host.shortcuts['toggle_interface'] = 'Alt+O'
+    host._build_hidden_page()
+    page = host.hidden_page_panel
+    assert page.accessible.GetName(0) == (
+        wx.ACC_OK, 'Interface oculta: Alt+O mostra os controles; F6 entra na página.')
+    # A shortcut changed or cleared in the settings is what the page says next.
+    host.shortcuts['toggle_interface'] = ''
+    assert page.accessible.GetName(0) == (
+        wx.ACC_OK, 'Interface oculta: O menu Player mostra os controles; F6 entra na página.')

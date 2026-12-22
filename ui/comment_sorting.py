@@ -116,6 +116,25 @@ def is_reply(item):
     return text.startswith('[Resposta]') or text.startswith('↳')
 
 
+def _words(value):
+    return ' '.join(str(value or '').split()).lower()
+
+
+def find_posted_comment(items, posted):
+    """Index of the comment that is exactly the text just published, or None.
+
+    A listed comment is "author: text", a reply starts with its mark and may start
+    with the "@author" it answers. Only those may come before the published text:
+    "ok" must not be found inside someone else's "tá ok".
+    """
+    wanted = _words(posted)
+    if not wanted:
+        return None
+    pattern = re.compile(r'(?:(?:\[resposta\]|↳)\s*)?(?:[^:]+: )?(?:@\S+ )?' + re.escape(wanted))
+    return next((index for index, item in enumerate(items)
+                 if pattern.fullmatch(_words(item.get('text')))), None)
+
+
 def order_has_data(items, order, now=None):
     """Whether any comment carries what this order compares."""
     if order == 'network':
