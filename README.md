@@ -296,6 +296,7 @@ e **Fechar conexão do navegador** usa `Alt+F`.
 
 - `Alt+T`: Abrir TikTok;
 - `Alt+I`: importar cookies no TikTok; conectar Instagram na guia Instagram;
+- `Alt+M`: voltar ao menu inicial para escolher outra rede, também com a interface oculta;
 - `Alt+Seta para baixo`: próximo vídeo;
 - `Alt+Seta para cima`: vídeo anterior;
 - `Alt+P`: reproduzir ou pausar;

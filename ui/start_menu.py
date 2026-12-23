@@ -72,12 +72,8 @@ class StartMenuMixin:
         if not 0 <= index < len(START_MENU_ITEMS):
             return
         play_sound('confirmar')
-        _label, action, platform = START_MENU_ITEMS[index]
-        if platform is not None and platform == getattr(self, '_active_name', None) and self.current() is not None:
-            # Already on screen: the shortcut would reload its feed. Coming from
-            # the menu means going back to the video that Voltar paused.
-            self._return_to_player()
-            return
+        _label, action, _platform = START_MENU_ITEMS[index]
+        # Voltar closes the platforms: each one opened from here starts afresh.
         self._invoke_shortcut(action)
 
     def _refresh_start_menu(self):

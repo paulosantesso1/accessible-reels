@@ -59,9 +59,10 @@ def test_without_the_choice_the_player_comes_back():
     host.hidden_page_panel.SetFocus.assert_not_called()
 
 
-def test_back_from_the_start_menu_keeps_it_hidden():
+def test_a_platform_opened_from_the_start_menu_stays_hidden():
     host = frame(page=4)
-    MainFrame._return_to_player(host)
+    host.start_menu_page = 4
+    MainFrame._leave_start_menu(host)
     host.activities.SetSelection.assert_called_once_with(HIDDEN)
     host._focus_player_top.assert_not_called()
 
@@ -119,3 +120,50 @@ def test_the_feed_opened_from_the_start_menu_stays_hidden():
     host.activities.SetSelection.assert_called_once_with(HIDDEN)
     host.hidden_page_panel.SetFocus.assert_called_once_with()
     host._focus_player_top.assert_not_called()
+
+
+def test_the_start_menu_shortcut_leaves_the_hidden_interface_and_keeps_the_choice(saved):
+    host = frame(page=HIDDEN)
+    MainFrame._invoke_shortcut(host, 'back_to_start_menu')
+    host.back_to_start_menu.assert_called_once_with()
+    MainFrame.back_to_start_menu(host)
+    host._close_platforms.assert_called_once_with()
+    host._show_start_menu.assert_called_once_with()
+    saved.assert_not_called()
+    assert host.interface_hidden is True
+
+
+def closable(**data):
+    """A frame with TikTok open: its page, its client and what the app knows of it."""
+    host = Mock(_browser_download=None, _live_chat_open=False)
+    view, client = Mock(), Mock()
+    host.views, host.clients, host.platform_data = {'TikTok': view}, {'TikTok': client}, {'TikTok': dict(data)}
+    return host, view, client
+
+
+def test_closing_leaves_no_platform_open():
+    host, view, client = closable()
+    assert MainFrame._close_platforms(host) is True
+    client.close.assert_called_once_with()
+    host.content.Detach.assert_called_once_with(view)
+    view.Destroy.assert_called_once_with()
+    assert host.views == host.clients == host.platform_data == {}
+    host._cancel_library.assert_called_once_with()
+    host._refresh_session_controls.assert_called_once_with()
+    assert host.auto_scroll_enabled is False
+
+
+def test_closing_stops_the_follow_check_of_the_page_too():
+    worker = Mock()
+    host, _view, _client = closable(follow_verification={'worker': worker})
+    MainFrame._close_platforms(host)
+    worker.close.assert_called_once_with()
+
+
+def test_a_download_reading_from_the_page_keeps_it_open():
+    host, view, client = closable()
+    host._browser_download = Mock(done=False)
+    assert MainFrame._close_platforms(host) is False
+    client.close.assert_not_called()
+    view.Destroy.assert_not_called()
+    host.status.assert_called_once_with('Aguarde o download terminar.')

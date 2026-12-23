@@ -396,6 +396,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._append_menu_item(platform, 'Voltar aos resultados da pesquisa', self.return_to_results, key('return_results'))
         # No key of its own: the platform's own shortcut, pressed again, does this.
         self._append_menu_item(platform, 'Voltar ao feed', self.home)
+        self._append_menu_item(platform, 'Voltar ao menu inicial', lambda event: self.back_to_start_menu(),
+                               key('back_to_start_menu'))
         platform.AppendSeparator()
         self._append_menu_item(platform, 'Meus vídeos curtidos (TikTok)', lambda event: self.open_library('liked'), key('open_liked'))
         self._append_menu_item(platform, 'Meus vídeos favoritos (TikTok)', lambda event: self.open_library('favorites'), key('open_favorites'))
@@ -1337,6 +1339,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if action == 'show_help': self.show_keyboard_help(); return
         if action == 'toggle_page_controls': self.toggle_page_controls(); return
         if action == 'toggle_interface': self.toggle_interface(); return
+        # Also with the interface hidden, where no Voltar is on screen.
+        if action == 'back_to_start_menu': self.back_to_start_menu(); return
         if action.startswith('select_'):
             self._open_platform({'select_tiktok': 'TikTok', 'select_instagram': 'Instagram', 'select_youtube': 'YouTube', 'select_kwai': 'Kwai'}[action]); return
         if action == 'open_selected_platform':
@@ -1840,6 +1844,38 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         if not quiet:
             # Opened to list videos: the caller says what is being loaded instead.
             self.status(f'{name} na janela do aplicativo. Use os controles ou F6 para acessar a página.')
+
+    def _close_platforms(self):
+        """Close every platform page, leaving the app as before any was opened.
+
+        False while a download still reads from a page: closing it would cut
+        the download off.
+        """
+        transfer = getattr(self, '_browser_download', None)
+        if transfer is not None and not transfer.done:
+            self.status('Aguarde o download terminar.')
+            return False
+        if getattr(self, '_live_chat_open', False):
+            self._close_live_chat(notify=False)
+        self._cancel_library()
+        self._set_search_loading(False)
+        context = self.platform_data.get('TikTok', {}).pop('follow_verification', None)
+        if context and context.get('worker'):
+            context['worker'].close()
+        self.auto_scroll_enabled = False
+        self._pending_page_focus = None
+        for name, view in tuple(self.views.items()):
+            # A command still running is dropped with its page: no answer comes back.
+            self.clients.pop(name).close()
+            self.content.Detach(view)
+            view.Destroy()
+        self.views.clear()
+        self.platform_data.clear()
+        self.hint.Show()
+        self._restore_fields()
+        self._refresh_session_controls()
+        self.panel.Layout()
+        return True
 
     def open_link(self, event=None):
         with wx.TextEntryDialog(self, 'Cole a URL de um vídeo do TikTok, Reel do Instagram ou Short do YouTube:',

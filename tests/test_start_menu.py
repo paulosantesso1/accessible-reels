@@ -34,22 +34,6 @@ def test_enter_takes_the_same_route_as_the_shortcut(index, action):
     frame._invoke_shortcut.assert_called_once_with(action)
 
 
-def test_enter_on_the_platform_already_on_screen_returns_to_its_video_without_reloading():
-    frame = SimpleNamespace(start_menu=Mock(), _invoke_shortcut=Mock(), _return_to_player=Mock(),
-                            _active_name='Instagram', current=Mock(return_value=object()))
-    frame.start_menu.GetSelection.return_value = 1
-    StartMenuMixin._activate_start_menu_item(frame)
-    frame._return_to_player.assert_called_once_with()
-    frame._invoke_shortcut.assert_not_called()
-
-
-def test_enter_on_another_open_platform_still_takes_the_shortcut_route():
-    frame = SimpleNamespace(start_menu=Mock(), _invoke_shortcut=Mock(), _return_to_player=Mock(),
-                            _active_name='Instagram', current=Mock(return_value=object()))
-    frame.start_menu.GetSelection.return_value = 0
-    StartMenuMixin._activate_start_menu_item(frame)
-    frame._invoke_shortcut.assert_called_once_with('select_tiktok')
-    frame._return_to_player.assert_not_called()
 
 
 def test_enter_without_a_selected_item_does_nothing():
