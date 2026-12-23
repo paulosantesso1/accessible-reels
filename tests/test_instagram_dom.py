@@ -746,3 +746,43 @@ def test_instagram_failed_reply_clears_the_mention_of_the_replaced_field(page):
     assert "não aceitou o texto" in result["error"]
     assert page.locator("[role=dialog] [contenteditable]").text_content() == ""
     assert page.evaluate("window.igPublished") is None
+
+
+def test_instagram_reply_scrolls_to_a_comment_that_is_not_loaded_yet(page):
+    # Reopened comments show only the first ones; the others come with the scroll.
+    # The age, the likes and the replies changed since the list was read.
+    use_swapping_comment_field(page)
+    page.evaluate('''() => {
+      const dialog = document.querySelector('[role=dialog]');
+      const list = document.createElement('div');
+      list.style.cssText = 'height:20px; overflow-y:auto';
+      const rows = dialog.querySelectorAll('div');
+      rows[0].before(list);
+      list.append(...rows);
+      const add = (id, html) => {
+        const row = document.createElement('div');
+        row.id = id;
+        row.style.minHeight = '50px';
+        row.innerHTML = html;
+        list.append(row);
+      };
+      let pages = 0;
+      let loading = false;
+      list.addEventListener('scroll', () => {
+        if (loading || pages === 2 || list.scrollTop + list.clientHeight < list.scrollHeight - 5) return;
+        loading = true;
+        setTimeout(() => {
+          if (++pages === 1) for (let i = 0; i < 4; i++) add('p' + i, `<a>p${i}</a><time>3 h</time><span> Comentário ${i}</span>`);
+          else {
+            add('zoe', '<a>zoe</a> <time>2 min</time> <span>Lá embaixo</span> <span>3 curtidas</span> <button>Responder</button> <button>Ver 1 resposta</button>');
+            document.querySelector('#zoe button').onclick = () => { window.igReplied = 'zoe'; swapField('@zoe '); };
+          }
+          loading = false;
+        }, 100);
+      });
+    }''')
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": "antigo",
+                                            "replyText": "zoe 1 min Lá embaixo 2 curtidas Responder"})
+    assert result == {"ok": True}
+    assert page.evaluate("window.igReplied") == "zoe"
+    assert page.evaluate("window.igPublished") == ["@zoe Concordo"]

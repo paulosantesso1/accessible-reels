@@ -1740,29 +1740,52 @@
     if (close) await trustedClick(close);
     commentsVideo = null;
   }
+  // Brings the end of the list into view, where TikTok loads more comments.
+  function scrollCommentList() {
+    const container = commentScrollContainer();
+    if (container && container.scrollHeight > container.clientHeight) {
+      container.scrollTop = container.scrollHeight;
+      container.dispatchEvent(new Event('scroll', {bubbles: true}));
+    }
+    const candidates = document.querySelectorAll(COMMENT_LIST);
+    for (const el of candidates) {
+      if (el.scrollHeight > el.clientHeight + 20) {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll', {bubbles: true}));
+      }
+    }
+    const items = commentElements();
+    if (items.length) {
+      try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+    }
+  }
+  // Reopened comments start again from the first ones, so a comment further
+  // down only shows up after scrolling the list as when it was read.
+  async function findCommentScrolling(find) {
+    let known = 0, stale = 0;
+    for (const deadline = Date.now() + 18000; ; ) {
+      const found = find();
+      const count = commentRows().length;
+      stale = count > known ? 0 : stale + 1;
+      known = Math.max(known, count);
+      if (found || stale >= 6 || Date.now() >= deadline) return found || null;
+      scrollCommentList();
+      await sleep(500);
+    }
+  }
   async function replyToComment(identifier, text) {
-    let rows = commentRows();
     const searchId = String(identifier || "").trim();
-    const cleanSearchText = cleanCommentText(text);
-    let target = (searchId && rows.find(item => item.id === searchId)) ||
-      (cleanSearchText && rows.find(item => cleanCommentText(item.text) === cleanSearchText)) ||
-      (cleanSearchText && rows.find(item => {
-        const itemClean = cleanCommentText(item.text);
-        return itemClean.includes(cleanSearchText) || cleanSearchText.includes(itemClean);
-      }));
+    const wanted = cleanCommentText(text);
+    // Ids start over when the page reloads, so one alone could point at someone else's comment.
+    const exact = () => commentRows().find(item => wanted ? cleanCommentText(item.text) === wanted : item.id === searchId);
+    let target = exact();
     if (!target) {
       const expandButtons = replyExpanders().slice(0, MAX_EXPANSIONS);
       if (expandButtons.length > 0) {
         for (const btn of expandButtons) await trustedClick(btn);
         await sleep(300);
-        rows = commentRows();
-        target = (searchId && rows.find(item => item.id === searchId)) ||
-          (cleanSearchText && rows.find(item => cleanCommentText(item.text) === cleanSearchText)) ||
-          (cleanSearchText && rows.find(item => {
-            const itemClean = cleanCommentText(item.text);
-            return itemClean.includes(cleanSearchText) || cleanSearchText.includes(itemClean);
-          }));
       }
+      target = await findCommentScrolling(exact);
     }
     if (!target) throw new Error("O comentário selecionado não está mais disponível.");
     const element = document.querySelector(`[data-accessible-reels-comment-id="${CSS.escape(target.id)}"]`);
@@ -2244,7 +2267,6 @@
       // and closing would press the close button of some other dialog.
       await openComments(video);
       try {
-        const container = commentScrollContainer();
         const accumulated = mergeCommentRows([], commentRows());
         let lastCount = accumulated.length;
         let staleCount = 0;
@@ -2252,21 +2274,7 @@
         const expanded = new WeakSet();
         const deadline = Date.now() + 18000;
         while (Date.now() < deadline && staleCount < 6) {
-          if (container && container.scrollHeight > container.clientHeight) {
-            container.scrollTop = container.scrollHeight;
-            container.dispatchEvent(new Event('scroll', {bubbles: true}));
-          }
-          const candidates = document.querySelectorAll(COMMENT_LIST);
-          for (const el of candidates) {
-            if (el.scrollHeight > el.clientHeight + 20) {
-              el.scrollTop = el.scrollHeight;
-              el.dispatchEvent(new Event('scroll', {bubbles: true}));
-            }
-          }
-          const items = commentElements();
-          if (items.length) {
-            try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
-          }
+          scrollCommentList();
           const expanders = expansionsLeft > 0 ? replyExpanders() : [];
           for (const button of expanders.filter(item => !expanded.has(item)).slice(0, expansionsLeft)) {
             expanded.add(button);

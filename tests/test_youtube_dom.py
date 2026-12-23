@@ -602,3 +602,46 @@ def test_youtube_new_comment_ignores_a_reply_box_left_open(page):
     assert post(page, "Comentário normal") == {"ok": True}
     assert page.locator("#yt-threads > ytd-comment-thread-renderer #content-text").first.inner_text() == "Comentário normal"
     assert page.locator("#replies > *").count() == 0
+
+
+def test_youtube_reply_scrolls_to_a_comment_that_is_not_loaded_yet(page):
+    # Reopened comments show only the first ones; the others come with the scroll.
+    install_youtube_comments(page)
+    add_youtube_thread(page)
+    page.evaluate('''() => {
+      const list = document.getElementById('yt-threads');
+      const wanted = document.getElementById('thread-ana');
+      list.style.cssText = 'height:300px; overflow-y:auto';
+      const more = document.createElement('ytd-continuation-item-renderer');
+      more.style.cssText = 'display:block; height:280px; margin-top:16px';
+      const filler = () => {
+        for (let i = 0; i < 5; i++) {
+          const thread = document.createElement('ytd-comment-thread-renderer');
+          thread.style.height = '100px';
+          thread.innerHTML = '<a id="author-text">@bia</a><span id="content-text">Outro</span>';
+          list.append(thread);
+        }
+      };
+      wanted.remove();
+      filler();
+      list.append(more);
+      new IntersectionObserver((entries, observer) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        more.remove();
+        filler();
+        list.append(wanted);
+      }, {root: list}).observe(more);
+    }''')
+    assert reply(page, "Concordo") == {"ok": True}
+    assert page.locator("#thread-ana #replies #content-text").inner_text() == "Concordo"
+
+
+def test_youtube_reply_never_goes_to_another_comment_with_the_same_id(page):
+    install_youtube_comments(page)
+    add_youtube_thread(page)
+    page.evaluate("document.getElementById('thread-ana').setAttribute('data-accessible-reels-comment-id', 'yt-comment-1')")
+    result = reply(page, "Concordo", reply_text="@zé: apagado")
+    assert result["ok"] is False
+    assert "não está mais disponível" in result["error"]
+    assert page.evaluate("window.typed") == []

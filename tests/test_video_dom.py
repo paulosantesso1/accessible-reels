@@ -1522,6 +1522,40 @@ def test_tiktok_reply_uses_the_responder_of_the_chosen_comment(page, index, auth
     assert page.evaluate('window.sentTo') == [author]
 
 
+def test_tiktok_reply_scrolls_to_a_comment_that_is_not_loaded_yet(page):
+    # Reopened comments show only the first ones; the others come with the scroll.
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    page.evaluate("""([more, last]) => {
+      const list = document.getElementById('comments');
+      list.style.cssText = 'height:120px; overflow-y:auto';
+      const pages = [more, last];
+      let loading = false;
+      list.addEventListener('scroll', () => {
+        if (loading || !pages.length || list.scrollTop + list.clientHeight < list.scrollHeight - 5) return;
+        loading = true;
+        setTimeout(() => { list.insertAdjacentHTML('beforeend', pages.shift()); loading = false; }, 100);
+      });
+    }""", [''.join(tiktok_comment_item(f'p{i}', f'Comentário {i}') for i in range(5)),
+           tiktok_comment_item('zoe', 'Lá embaixo')])
+    result = page.evaluate("command('post_comment', {text: 'Concordo', replyTo: 'antigo', replyText: 'zoe: Lá embaixo'})")
+    assert result == {'ok': True}
+    assert page.evaluate('window.sentTo') == ['zoe']
+
+
+def test_tiktok_reply_never_goes_to_another_comment_with_the_same_id(page):
+    # Ids start over with the page, so an old one may now belong to someone else.
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    other = page.evaluate("command('comments')")['comments'][0]
+    result = page.evaluate("id => command('post_comment', {text: 'Concordo', replyTo: id, replyText: 'zé: sumiu'})", other['id'])
+    assert result['ok'] is False
+    assert 'não está mais disponível' in result['error']
+    assert page.evaluate('window.typed') == []
+
+
 def test_tiktok_reply_finds_a_comment_inside_a_collapsed_thread(page):
     page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
     install_embedded_tiktok(page)

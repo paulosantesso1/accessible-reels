@@ -355,6 +355,8 @@
     if (likes) extras.likes = likes.trim();
     return extras;
   }
+  // Ids never repeat, so a row found by its id is always the one that was read.
+  let nextCommentId = 0;
   function commentRows(dialog) {
     if (!dialog) return [];
     const rows = [];
@@ -368,7 +370,7 @@
       const text = clean(row.innerText);
       if (text && !seenTexts.has(text)) {
         seenTexts.add(text);
-        const id = row.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${rows.length + 1}`;
+        const id = row.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${++nextCommentId}`;
         row.setAttribute("data-accessible-reels-comment-id", id);
         rows.push({id, text, ...commentExtras(row, time, text)});
       }
@@ -380,13 +382,54 @@
         const text = clean(item.innerText);
         if (text && text.length > 2 && !seenTexts.has(text) && !/^(comentários|comments)$/i.test(text)) {
           seenTexts.add(text);
-          const id = item.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${rows.length + 1}`;
+          const id = item.getAttribute("data-accessible-reels-comment-id") || `accessible-reels-comment-${++nextCommentId}`;
           item.setAttribute("data-accessible-reels-comment-id", id);
           rows.push({id, text, ...commentExtras(item, item.querySelector("time"), text)});
         }
       }
     }
     return rows;
+  }
+  // Brings the end of the list into view, where Instagram loads more comments.
+  function scrollCommentList(dialog) {
+    const container = commentScrollContainer(dialog);
+    if (container && container.scrollHeight > container.clientHeight) {
+      container.scrollTop = container.scrollHeight;
+      container.dispatchEvent(new Event('scroll', {bubbles: true}));
+    }
+    for (const el of dialog.querySelectorAll("div, ul, section")) {
+      if (el.scrollHeight > el.clientHeight + 20) {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll', {bubbles: true}));
+      }
+    }
+    const times = dialog.querySelectorAll("time");
+    if (times.length) {
+      try { times[times.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+    }
+  }
+  // The row also shows its age, likes and replies, which change after the list was read.
+  function sameComment(one, other) {
+    const stable = value => clean(clean(value)
+      .replace(/\d[\d.,]*\s*(?:mil|mi|k|m)?\s*(?:curtidas?|likes?)\b/gi, " ")
+      .replace(/(?:ver|visualizar|view)\b[^.…]{0,20}?\d+\s*(?:respostas?|repl(?:y|ies))(?:…|\.{3})?/gi, " ")
+      .replace(/\b\d+\s*(?:sem|min|seg|[smhdw])\b\.?/gi, " ")
+      .replace(/(?:responder|reply)\b/gi, " "));
+    return stable(one) === stable(other);
+  }
+  // Reopened comments start again from the first ones, so a comment further
+  // down only shows up after scrolling the list as when it was read.
+  async function findCommentScrolling(dialog, find) {
+    let known = 0, stale = 0;
+    for (const deadline = Date.now() + 18000; ; ) {
+      const rows = commentRows(dialog);
+      const found = find(rows);
+      stale = rows.length > known ? 0 : stale + 1;
+      known = Math.max(known, rows.length);
+      if (found || stale >= 6 || Date.now() >= deadline) return found || null;
+      scrollCommentList(dialog);
+      await sleep(500);
+    }
   }
   async function closeComments() {
     const dialog = commentDialog();
@@ -480,9 +523,8 @@
     return field;
   }
   async function replyToComment(dialog, identifier, text) {
-    const rows = commentRows(dialog);
-    const target = rows.find(item => item.id === String(identifier || "")) ||
-      rows.find(item => item.text === clean(text));
+    const target = await findCommentScrolling(dialog, rows => text ?
+      rows.find(item => sameComment(item.text, text)) : rows.find(item => item.id === String(identifier || "")));
     if (!target) throw new Error("O comentário selecionado não está mais disponível.");
     const element = document.querySelector(`[data-accessible-reels-comment-id="${CSS.escape(target.id)}"]`);
     let reply = buttonNamed(element, /^(responder|reply)\b/i);
@@ -841,7 +883,6 @@
     if (action === "comments") {
       try {
         const dialog = await openComments(video);
-        const container = commentScrollContainer(dialog);
         const accumulated = new Map();
         for (const item of commentRows(dialog)) {
           accumulated.set(item.id, item);
@@ -860,20 +901,7 @@
             try { await click(moreBtn); } catch (_) {}
             await sleep(600);
           }
-          if (container && container.scrollHeight > container.clientHeight) {
-            container.scrollTop = container.scrollHeight;
-            container.dispatchEvent(new Event('scroll', {bubbles: true}));
-          }
-          for (const el of dialog.querySelectorAll("div, ul, section")) {
-            if (el.scrollHeight > el.clientHeight + 20) {
-              el.scrollTop = el.scrollHeight;
-              el.dispatchEvent(new Event('scroll', {bubbles: true}));
-            }
-          }
-          const times = dialog.querySelectorAll("time");
-          if (times.length) {
-            try { times[times.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
-          }
+          scrollCommentList(dialog);
           await sleep(500);
           for (const item of commentRows(dialog)) {
             accumulated.set(item.id, item);
