@@ -433,6 +433,52 @@
     }
     return dialog;
   }
+  // The field starts as an <input> and becomes a contenteditable once it has the
+  // focus or a reply starts, so it is looked up again instead of being kept.
+  function commentField(dialog) {
+    return [...dialog.querySelectorAll("input, textarea, [contenteditable=true]")].find(el => visible(el) &&
+      /coment|comment/i.test(el.placeholder || el.getAttribute("aria-label") || el.getAttribute("aria-placeholder") || "")) || null;
+  }
+  function fieldText(field) {
+    return String((field?.isContentEditable ? field.innerText : field?.value) || "").replace(/\u00a0/g, " ");
+  }
+  // Instagram puts back a mention erased from its editor, and keeps it when the
+  // comments are reopened: only the button beside "Respondendo a" cancels the reply.
+  async function clearMention(dialog, field) {
+    if (field.isContentEditable) {
+      const notice = [...dialog.querySelectorAll("*")].find(el => !el.childElementCount && visible(el) &&
+        /^(respondendo a|replying to)\b/i.test(clean(el.textContent)));
+      for (let area = notice?.parentElement; area && area !== dialog; area = area.parentElement) {
+        const cancel = buttonNamed(area, /^(fechar|close|cancelar|cancel)\b/i);
+        if (cancel) return click(cancel);
+      }
+      return;
+    }
+    const prototype = field.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(field, "");
+    field.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "deleteContentBackward"}));
+  }
+  // Clicks the field and returns the one left in its place, focused and with the caret at the end.
+  async function enterCommentField(dialog) {
+    await click(commentField(dialog));
+    let field = commentField(dialog);
+    for (let steady = 0; steady < 4; ) {
+      await sleep(100);
+      const current = commentField(dialog);
+      steady = current && current === field ? steady + 1 : 0;
+      field = current;
+      if (!dialog.isConnected) break;
+    }
+    if (!field) throw new Error("Não foi possível localizar o campo de comentário.");
+    field.focus();
+    if (field.isContentEditable) {
+      getSelection().selectAllChildren(field);
+      getSelection().collapseToEnd();
+    } else {
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
+    return field;
+  }
   async function replyToComment(dialog, identifier, text) {
     const rows = commentRows(dialog);
     const target = rows.find(item => item.id === String(identifier || "")) ||
@@ -862,29 +908,21 @@
         const sameReel = () => commentsVideo && commentsVideo.video === activeVideo() &&
           commentsVideo.source === video.currentSrc && commentsVideo.link === snapshot().link;
         if (!sameReel()) throw new Error("O Reel mudou. O comentário não foi enviado.");
-        const editor = [...dialog.querySelectorAll('input[placeholder],textarea[placeholder],input,textarea')]
-          .find(el => visible(el) && /coment|comment/i.test(el.placeholder || el.getAttribute("aria-label") || ""));
-        if (!editor) throw new Error("Não foi possível localizar o campo de comentário.");
+        if (!commentField(dialog)) throw new Error("Não foi possível localizar o campo de comentário.");
         // Responder fills the field with "@author " shortly after the click.
         if (replyTo) {
-          for (const limit = Date.now() + 2500; Date.now() < limit && !editor.value; ) await sleep(100);
+          for (const limit = Date.now() + 2500; Date.now() < limit && !fieldText(commentField(dialog)).trim(); ) await sleep(100);
         }
-        let prefix = (editor.value || "").replace(/\u00a0/g, " ");
+        let prefix = fieldText(commentField(dialog));
         if (prefix.trim() && !(replyTo && /^@[\w.]+\s*$/.test(prefix))) {
           throw new Error("Há um comentário não enviado no navegador. Revise-o antes de publicar pela interface.");
         }
         if (replyTo && prefix) {
+          leftoverMention = {dialog, prefix};
           if (!prefix.endsWith(" ")) prefix += " ";
-          leftoverMention = {editor, prefix: editor.value};
         }
-        // Ensure the editor has DOM focus before and after the trusted click,
-        // so DevTools Input.insertText targets this element.
-        editor.focus();
-        await click(editor);
-        editor.focus();
-        // Type after the mention; place caret at the end of current content.
-        const currentLen = editor.value.length;
-        editor.setSelectionRange(currentLen, currentLen);
+        // DevTools Input.insertText types in the focused element, after the mention.
+        await enterCommentField(dialog);
         const typed = await transport.runtime.sendMessage({type: "accessible-reels-trusted-text", text});
         if (!typed?.ok) throw new Error(typed?.error || "Não foi possível digitar o comentário.");
 
@@ -892,7 +930,7 @@
         const cleanText = norm(text);
         const cleanPrefix = norm(prefix);
         const textAccepted = () => {
-          const current = norm(editor.value);
+          const current = norm(fieldText(commentField(dialog)));
           if (!current || !cleanText) return false;
           if (cleanPrefix) {
             return current === norm(`${cleanPrefix} ${cleanText}`) ||
@@ -907,6 +945,7 @@
           if (!button) {
             button = [...dialog.querySelectorAll("button[type='submit'], [role=button][type='submit']")].find(visible);
           }
+          const editor = commentField(dialog);
           if (!button && editor) {
             const formOrArea = editor.closest("form") || editor.parentElement;
             if (formOrArea) {
@@ -919,7 +958,7 @@
         }, "Não foi possível localizar Publicar comentário.", 3000);
         if (!sameReel()) throw new Error("O Reel mudou. O comentário não foi enviado.");
         await click(post);
-        await waitFor(() => sameReel() && editor.isConnected && norm(editor.value) === "" &&
+        await waitFor(() => sameReel() && commentField(dialog) && norm(fieldText(commentField(dialog))) === "" &&
           commentRows(dialog).some(row => row.text.includes(clean(text))),
           "O envio não foi confirmado. Confira no Instagram antes de tentar novamente.", 5000);
         leftoverMention = null;
@@ -928,14 +967,15 @@
         // Only the untouched mention is removed; anything typed stays for the person to review.
         const leftover = leftoverMention;
         const norm = s => String(s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
-        if (leftover && leftover.editor.isConnected && norm(leftover.editor.value) === norm(leftover.prefix)) {
-          const prototype = leftover.editor.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-          Object.getOwnPropertyDescriptor(prototype, "value").set.call(leftover.editor, "");
-          leftover.editor.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "deleteContentBackward"}));
+        const field = leftover && commentField(leftover.dialog);
+        if (field && norm(fieldText(field)) === norm(leftover.prefix)) {
+          // The first error is the one to report.
+          try { await clearMention(leftover.dialog, field); } catch (_) {}
         }
         throw error;
       } finally {
-        await closeComments();
+        // A failed close must not turn a comment already published into an error.
+        try { await closeComments(); } catch (_) {}
       }
     }
     throw new Error("Comando desconhecido recebido pela extensão do Instagram.");

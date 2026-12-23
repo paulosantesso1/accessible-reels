@@ -654,3 +654,95 @@ def test_instagram_failed_reply_removes_only_the_mention_so_the_next_comment_wor
     assert page.evaluate("document.querySelector('input').value") == ""
     page.evaluate("window.restoreSend()")
     assert command(page, "post_comment", {"text": "Comentário normal"}) == {"ok": True}
+
+
+def use_swapping_comment_field(page):
+    # Instagram of December 2026: the <input> is replaced by a contenteditable when
+    # it receives the focus or a reply starts, and by a new <input> after publishing.
+    page.evaluate('''() => {
+      const dialog = document.querySelector('[role=dialog]');
+      window.swapField = text => {
+        const old = dialog.querySelector('input, [contenteditable]');
+        if (old.isContentEditable) return old;
+        const field = document.createElement('div');
+        field.setAttribute('contenteditable', 'true');
+        field.setAttribute('role', 'textbox');
+        field.setAttribute('aria-label', 'Adicione um comentário...');
+        field.setAttribute('aria-placeholder', 'Adicione um comentário...');
+        field.style.cssText = 'min-height:25px; white-space:pre-wrap';
+        field.textContent = text;
+        old.replaceWith(field);
+        field.focus();
+        return field;
+      };
+      dialog.querySelector('input').addEventListener('focus', () => swapField(''));
+      const post = [...dialog.querySelectorAll('button')].find(e => e.textContent === 'Publicar');
+      post.onclick = () => {
+        const field = dialog.querySelector('[contenteditable]');
+        window.igPublished = (window.igPublished || []).concat(field.innerText);
+        const row = document.createElement('div');
+        row.append(document.createElement('time'), document.createTextNode(field.innerText));
+        dialog.append(row);
+        const input = document.createElement('input');
+        input.placeholder = 'Adicione um comentário...';
+        field.replaceWith(input);
+        dialog.querySelector('.reply-notice')?.remove();
+      };
+    }''')
+
+
+def add_swapping_reply_button(page, comment_id):
+    page.evaluate('''id => {
+      const button = document.createElement('button');
+      button.textContent = 'Responder';
+      button.onclick = () => setTimeout(() => {
+        const field = swapField('@ana ');
+        const notice = document.createElement('div');
+        notice.className = 'reply-notice';
+        notice.innerHTML = '<span>Respondendo a ana</span><div role="button"><svg aria-label="Fechar"></svg></div>';
+        notice.querySelector('[role=button]').onclick = () => { field.textContent = ''; notice.remove(); };
+        field.before(notice);
+      }, 150);
+      document.querySelector(`[data-accessible-reels-comment-id="${id}"]`).append(button);
+    }''', comment_id)
+
+
+def test_instagram_comment_follows_the_field_replaced_on_focus(page):
+    use_swapping_comment_field(page)
+    assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}
+    assert page.evaluate("window.igPublished") == ["Comentário novo"]
+
+
+def test_instagram_reply_is_typed_in_the_field_that_replaced_the_input(page):
+    use_swapping_comment_field(page)
+    target = command(page, "comments")["comments"][0]
+    add_swapping_reply_button(page, target["id"])
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": target["id"], "replyText": target["text"]})
+    assert result == {"ok": True}
+    assert page.evaluate("window.igPublished") == ["@ana Concordo"]
+
+
+def test_instagram_draft_in_the_replaced_field_is_kept(page):
+    use_swapping_comment_field(page)
+    command(page, "comments")
+    page.evaluate("swapField('Rascunho')")
+    result = command(page, "post_comment", {"text": "Comentário novo"})
+    assert result["ok"] is False
+    assert "não enviado" in result["error"]
+    assert page.locator("[role=dialog] [contenteditable]").text_content() == "Rascunho"
+    assert page.evaluate("window.igPublished") is None
+
+
+def test_instagram_failed_reply_clears_the_mention_of_the_replaced_field(page):
+    use_swapping_comment_field(page)
+    target = command(page, "comments")["comments"][0]
+    add_swapping_reply_button(page, target["id"])
+    page.evaluate('''() => {
+      const run = document.execCommand.bind(document);
+      document.execCommand = (name, ...rest) => name === 'insertText' ? false : run(name, ...rest);
+    }''')
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": target["id"], "replyText": target["text"]})
+    assert result["ok"] is False
+    assert "não aceitou o texto" in result["error"]
+    assert page.locator("[role=dialog] [contenteditable]").text_content() == ""
+    assert page.evaluate("window.igPublished") is None
