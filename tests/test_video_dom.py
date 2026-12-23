@@ -1902,3 +1902,57 @@ def test_live_chat_fails_gracefully_outside_live(page):
     res_toggle = page.evaluate("command('toggle_live_chat')")
     assert res_toggle["ok"] is False
     assert "Você não está em uma live." in res_toggle["error"]
+
+
+def use_side_panel(page):
+    # The side panel has no close button: the comments button opens and closes it.
+    page.evaluate("""() => {
+      const panel = document.getElementById('panel');
+      panel.querySelector('[aria-label=Fechar]').remove();
+      document.querySelector('[data-e2e=comment-icon]').onclick = () => {
+        panel.style.display = panel.style.display === 'block' ? 'none' : 'block';
+      };
+    }""")
+
+
+def test_tiktok_reply_works_after_reading_in_a_panel_without_close_button(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    use_side_panel(page)
+    target = page.evaluate("command('comments')")['comments'][0]
+    assert page.evaluate("document.getElementById('panel').style.display") == 'none'
+    result = page.evaluate("t => command('post_comment', {text: 'Concordo', replyTo: t.id, replyText: t.text})", target)
+    assert result == {'ok': True}
+    assert page.evaluate('window.sentTo') == ['ana']
+
+
+def test_tiktok_comments_are_read_when_the_side_panel_is_already_open(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    use_side_panel(page)
+    page.evaluate("document.getElementById('panel').style.display = 'block'")
+    result = page.evaluate("command('comments')")
+    assert result['ok'] is True
+    assert [item['text'] for item in result['comments'] if 'Segundo' in item['text']]
+
+
+def test_tiktok_comments_load_past_the_first_page(page):
+    # More comments load only while the space after the last one is in view.
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    page.evaluate("""pages => {
+      const list = document.getElementById('comments');
+      list.style.cssText = 'height:200px; overflow-y:auto';
+      const more = document.createElement('p');
+      more.style.cssText = 'height:80px; margin:16px 0 0';
+      list.append(more);
+      new IntersectionObserver((entries, observer) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        more.insertAdjacentHTML('beforebegin', pages.shift());
+        if (!pages.length) { observer.disconnect(); more.remove(); }
+      }, {root: list}).observe(more);
+    }""", [''.join(tiktok_comment_item(f'p{n}{i}', f'Página {n} item {i}') for i in range(5)) for n in range(3)])
+    result = page.evaluate("command('comments')")
+    assert result['ok'] is True
+    assert len([item for item in result['comments'] if 'Página' in item['text']]) == 15

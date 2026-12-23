@@ -124,7 +124,7 @@ def test_key_message_is_ignored_outside_navigation_commands(action):
     key_press.assert_not_called()
 
 
-@pytest.mark.parametrize('action, limit', [('comments', 4), ('toggle_like', 4), ('post_comment', 7)])
+@pytest.mark.parametrize('action, limit', [('comments', 5), ('toggle_like', 4), ('post_comment', 8)])
 def test_clicks_of_one_command_are_limited(action, limit):
     client = make_client()
     client.view.GetClientSize.return_value = (800, 600)

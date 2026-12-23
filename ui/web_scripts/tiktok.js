@@ -1720,11 +1720,20 @@
     if (dialog) throw blockingDialogError(dialog, purpose);
     await trustedClick(button);
   }
+  function commentPanelOpen() {
+    return commentRows().length > 0 || [...document.querySelectorAll("[data-e2e=comment-input]")].some(visible);
+  }
   async function openComments(video) {
     const button = findNearVideo(COMMENT_SELECTORS);
     if (!button) throw new Error("Não foi possível localizar o botão de comentários.");
+    const wasOpen = commentPanelOpen();
     await clickUncovered(button);
     await sleep(1200);
+    if (wasOpen && !commentPanelOpen()) {
+      // The same button closes a panel that was already open.
+      await clickUncovered(button);
+      await sleep(1200);
+    }
     const dialog = commentRows().length ? null : blockingDialog();
     if (dialog) throw blockingDialogError(dialog);
     commentsVideo = {video, source: video.currentSrc, link: snapshot().link};
@@ -1737,11 +1746,23 @@
       "[data-e2e*='close-icon' i], button[aria-label*='fechar' i], [role=button][aria-label*='fechar' i], " +
       "button[aria-label*='close' i], [role=button][aria-label*='close' i]"
     )].find(visible);
-    if (close) await trustedClick(close);
+    if (close) {
+      await trustedClick(close);
+    } else if (commentPanelOpen()) {
+      // The side panel has no close button: the comments button closes it.
+      const button = findNearVideo(COMMENT_SELECTORS);
+      if (button) await clickUncovered(button);
+    }
     commentsVideo = null;
   }
   // Brings the end of the list into view, where TikTok loads more comments.
   function scrollCommentList() {
+    // The last comment first: shown after the end, it would pull the list back
+    // from the space below it, which must be in view for more to load.
+    const items = commentElements();
+    if (items.length) {
+      try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+    }
     const container = commentScrollContainer();
     if (container && container.scrollHeight > container.clientHeight) {
       container.scrollTop = container.scrollHeight;
@@ -1753,10 +1774,6 @@
         el.scrollTop = el.scrollHeight;
         el.dispatchEvent(new Event('scroll', {bubbles: true}));
       }
-    }
-    const items = commentElements();
-    if (items.length) {
-      try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
     }
   }
   // Reopened comments start again from the first ones, so a comment further
