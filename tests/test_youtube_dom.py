@@ -389,6 +389,67 @@ def test_youtube_comments_carry_the_time_and_likes_the_page_shows(page):
     assert second == {'id': second['id'], 'text': '@bia: Segundo'}
 
 
+def add_player_close_button(page):
+    # YouTube's player comes before the panel and keeps hidden close buttons of its own.
+    page.evaluate('''() => document.body.insertAdjacentHTML('afterbegin',
+      '<button aria-label="Fechar" style="display:none" onclick="window.playerClosed = true"></button>')''')
+
+
+def comment_panel_state(page):
+    return page.locator("#yt-panel").get_attribute("visibility")
+
+
+def test_youtube_comments_load_past_the_first_page(page):
+    # The list's continuation only loads once it is in view. Conversations have
+    # hidden continuations of their own, which come before it in the document.
+    install_youtube_comments(page)
+    page.evaluate('''() => {
+      const list = document.getElementById('yt-threads');
+      list.style.cssText = 'height:300px; overflow-y:auto';
+      const more = document.createElement('ytd-continuation-item-renderer');
+      more.style.cssText = 'display:block; height:280px; margin-top:16px';
+      list.append(more);
+      let pages = 0;
+      const load = () => {
+        for (let i = 1; i <= 5; i++) {
+          const thread = document.createElement('ytd-comment-thread-renderer');
+          thread.style.height = '100px';
+          thread.innerHTML = `<span id="content-text">Comentário ${pages * 5 + i}</span>
+            <ytd-continuation-item-renderer style="display:none"></ytd-continuation-item-renderer>`;
+          more.before(thread);
+        }
+        if (++pages === 3) more.remove();
+      };
+      load();
+      new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) load();
+      }, {root: list}).observe(more);
+    }''')
+    result = command(page, 'comments')
+    assert result['ok'] is True
+    assert [item['text'] for item in result['comments']] == [f'Comentário {i}' for i in range(1, 16)]
+
+
+@pytest.mark.parametrize("action", ["comments", "close_comments"])
+def test_youtube_comment_panel_is_closed_by_its_own_button(page, action):
+    install_youtube_comments(page)
+    add_player_close_button(page)
+    page.click("#comments-button button")
+    page.evaluate('''() => { document.getElementById('yt-threads').innerHTML =
+      '<ytd-comment-thread-renderer><span id="content-text">Oi</span></ytd-comment-thread-renderer>'; }''')
+    assert command(page, action)['ok'] is True
+    assert comment_panel_state(page) == "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN"
+    assert page.evaluate("window.playerClosed") is None
+
+
+def test_youtube_comment_panel_is_closed_after_publishing(page):
+    install_youtube_comments(page)
+    add_player_close_button(page)
+    assert post(page, "Comentário novo") == {"ok": True}
+    assert comment_panel_state(page) == "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN"
+    assert page.evaluate("window.playerClosed") is None
+
+
 def test_youtube_comment_is_typed_by_the_application_and_confirmed(page):
     install_youtube_comments(page)
     assert post(page, "Comentário novo") == {"ok": True}

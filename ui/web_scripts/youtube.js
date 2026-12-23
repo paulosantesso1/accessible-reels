@@ -238,6 +238,18 @@
 
     const cleanText = value => String(value || "").replace(/\s+/g, " ").trim();
 
+    // Looks only inside the open panel: the player comes first in the document and
+    // keeps hidden buttons also named "Fechar", which would take the click instead.
+    function closeCommentPanel() {
+        for (const panel of document.querySelectorAll(
+            'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]')) {
+            const close = [...panel.querySelectorAll('#visibility-button button')].find(visible) ||
+                [...panel.querySelectorAll('button[aria-label], [role="button"][aria-label]')].find(element =>
+                    visible(element) && /^(fechar|close)\b/i.test(element.getAttribute("aria-label")));
+            if (close) close.click();
+        }
+    }
+
     async function postComment(argument) {
         const text = cleanText(argument?.text);
         if (!text) throw new Error("Digite um comentário antes de publicar.");
@@ -352,11 +364,7 @@
                 "O envio não foi confirmado. Confira os comentários no YouTube antes de tentar novamente.", 6000);
             return {};
         } finally {
-            const close = document.querySelector(
-                'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] #visibility-button button, ' +
-                '#visibility-button button, [aria-label*="fechar" i], [aria-label*="close" i]'
-            );
-            if (close) close.click();
+            closeCommentPanel();
         }
     }
 
@@ -752,7 +760,10 @@
                     if (currentThreads.length) {
                         try { currentThreads[currentThreads.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
                     }
-                    const continuation = document.querySelector('ytd-continuation-item-renderer');
+                    // Each conversation has a hidden continuation of its own, before the list's
+                    // in the document; only the list's one, once in view, loads more comments.
+                    const continuation = [...(panel || document).querySelectorAll('ytd-continuation-item-renderer')]
+                        .find(item => visible(item) && !item.closest('ytd-comment-thread-renderer'));
                     if (continuation) {
                         try { continuation.scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
                     }
@@ -772,19 +783,14 @@
 
                 return { comments: Array.from(accumulated.values()) };
             } finally {
-                const closeBtn = document.querySelector(
-                    'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] #visibility-button button, ' +
-                    '#visibility-button button, [aria-label*="fechar" i], [aria-label*="close" i]'
-                );
-                if (closeBtn) closeBtn.click();
+                closeCommentPanel();
             }
         }
         else if (action === "post_comment") {
             return postComment(argument);
         }
         else if (action === "close_comments") {
-            const closeBtn = document.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] #visibility-button button, [aria-label*="fechar" i], [aria-label*="close" i]');
-            if (closeBtn) closeBtn.click();
+            closeCommentPanel();
             return {};
         }
         else if (action === "collect_search_results") {
