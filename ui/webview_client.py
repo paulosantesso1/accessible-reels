@@ -29,7 +29,7 @@ ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description'
 MAX_CLICKS = 4
 MAX_CLICKS_BY_ACTION = {'post_comment': 7}
 # Reading scrolls the whole list, and a reply scrolls it again to find its comment.
-ACTION_TIMEOUT_MS = {'comments': 40000, 'reply_comment': 40000, 'post_comment': 60000}
+ACTION_TIMEOUT_MS = {'comments': 40000, 'post_comment': 60000}
 # Longest comment any supported network accepts; anything longer is refused before typing.
 MAX_COMMENT_LENGTH = 10000
 logger = get_logger()

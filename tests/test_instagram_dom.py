@@ -786,3 +786,30 @@ def test_instagram_reply_scrolls_to_a_comment_that_is_not_loaded_yet(page):
     assert result == {"ok": True}
     assert page.evaluate("window.igReplied") == "zoe"
     assert page.evaluate("window.igPublished") == ["@zoe Concordo"]
+
+
+def show_placeholder_panel_first(page):
+    # The first opening shows an empty panel for a moment, then another one takes its place.
+    page.evaluate('''() => {
+      const real = document.querySelector('[role=dialog]');
+      real.remove();
+      document.querySelector('[aria-label=Comentar]').onclick = () => {
+        const placeholder = document.createElement('div');
+        placeholder.setAttribute('role', 'dialog');
+        placeholder.textContent = 'Comentários';
+        document.body.append(placeholder);
+        setTimeout(() => { placeholder.replaceWith(real); real.style.display = 'block'; }, 400);
+      };
+    }''')
+
+
+def test_instagram_comments_are_read_from_the_panel_that_replaced_the_placeholder(page):
+    show_placeholder_panel_first(page)
+    result = command(page, "comments")
+    assert result["ok"] is True
+    assert len(result["comments"]) == 2
+
+
+def test_instagram_comment_uses_the_panel_that_replaced_the_placeholder(page):
+    show_placeholder_panel_first(page)
+    assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}

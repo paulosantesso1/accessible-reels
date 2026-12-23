@@ -467,6 +467,8 @@
     commentsVideo = {video, source: video.currentSrc, link: snapshot().link};
     const waitDeadline = Date.now() + 5000;
     while (Date.now() < waitDeadline) {
+      // The first panel is a placeholder that Instagram soon replaces with the real one.
+      dialog = commentDialog() || dialog;
       if (commentRows(dialog).length > 0) break;
       const text = dialog.innerText || "";
       if (/nenhum coment|no comments|seja o primeiro|be the first/i.test(text)) break;
@@ -936,7 +938,7 @@
         const sameReel = () => commentsVideo && commentsVideo.video === activeVideo() &&
           commentsVideo.source === video.currentSrc && commentsVideo.link === snapshot().link;
         if (!sameReel()) throw new Error("O Reel mudou. O comentário não foi enviado.");
-        if (!commentField(dialog)) throw new Error("Não foi possível localizar o campo de comentário.");
+        await waitFor(() => commentField(dialog), "Não foi possível localizar o campo de comentário.", 2000);
         // Responder fills the field with "@author " shortly after the click.
         if (replyTo) {
           for (const limit = Date.now() + 2500; Date.now() < limit && !fieldText(commentField(dialog)).trim(); ) await sleep(100);
