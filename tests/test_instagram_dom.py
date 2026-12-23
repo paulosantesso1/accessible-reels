@@ -813,3 +813,32 @@ def test_instagram_comments_are_read_from_the_panel_that_replaced_the_placeholde
 def test_instagram_comment_uses_the_panel_that_replaced_the_placeholder(page):
     show_placeholder_panel_first(page)
     assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}
+
+
+def test_instagram_comments_load_past_the_first_page(page):
+    # More comments load only while the space after the last one is in view.
+    page.evaluate('''() => {
+      const dialog = document.querySelector('[role=dialog]');
+      const list = document.createElement('div');
+      list.style.cssText = 'height:200px; overflow-y:auto';
+      const rows = dialog.querySelectorAll('div');
+      rows[0].before(list);
+      list.append(...rows);
+      const more = document.createElement('p');
+      more.style.cssText = 'height:80px; margin:16px 0 0';
+      list.append(more);
+      let pages = 0;
+      new IntersectionObserver((entries, observer) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        for (let i = 1; i <= 5; i++) {
+          const row = document.createElement('div');
+          row.style.height = '60px';
+          row.innerHTML = `<time>3 h</time><span> Comentário ${pages * 5 + i}</span>`;
+          more.before(row);
+        }
+        if (++pages === 3) { observer.disconnect(); more.remove(); }
+      }, {root: list}).observe(more);
+    }''')
+    result = command(page, "comments")
+    assert result["ok"] is True
+    assert len(result["comments"]) == 17

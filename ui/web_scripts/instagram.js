@@ -392,6 +392,12 @@
   }
   // Brings the end of the list into view, where Instagram loads more comments.
   function scrollCommentList(dialog) {
+    // The last comment first: shown after the end, it would pull the list back
+    // from the space below it, which must be in view for more to load.
+    const times = dialog.querySelectorAll("time");
+    if (times.length) {
+      try { times[times.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+    }
     const container = commentScrollContainer(dialog);
     if (container && container.scrollHeight > container.clientHeight) {
       container.scrollTop = container.scrollHeight;
@@ -402,10 +408,6 @@
         el.scrollTop = el.scrollHeight;
         el.dispatchEvent(new Event('scroll', {bubbles: true}));
       }
-    }
-    const times = dialog.querySelectorAll("time");
-    if (times.length) {
-      try { times[times.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
     }
   }
   // The row also shows its age, likes and replies, which change after the list was read.
