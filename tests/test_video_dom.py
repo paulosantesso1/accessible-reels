@@ -208,22 +208,24 @@ def test_tiktok_comment_is_typed_by_the_application_and_confirmed(page):
     assert page.evaluate('window.typed') == ['Comentário novo']
     assert page.evaluate('window.published') == 1
     assert page.locator('#list').inner_text() == 'eu: Comentário novo'
-    # Left open: TikTok shows the new comment only in the panel it was published in.
-    assert page.locator('#panel').is_visible()
+    assert not page.locator('#panel').is_visible()
 
 
-def test_the_list_read_after_publishing_has_the_new_comment_without_reopening(page):
+def test_tiktok_comment_opens_a_panel_that_was_closed_out_of_the_screen(page):
+    # A closed panel can stay in the page, past the edge of the window, where no click lands.
     page.set_content(TIKTOK_COMMENT_PAGE)
     install_embedded_tiktok(page)
     install_trusted_typing(page)
+    page.evaluate('''() => {
+      const panel = document.getElementById('panel');
+      panel.style.cssText = 'display:block; position:fixed; top:60px; width:350px; left:3000px';
+      const toggle = () => { panel.style.left = panel.style.left === '3000px' ? '400px' : '3000px'; };
+      document.querySelector('[data-e2e=comment-icon]').onclick = toggle;
+      panel.querySelector('[aria-label=Fechar]').onclick = toggle;
+    }''')
     assert page.evaluate("command('post_comment', {text: 'Comentário novo'})") == {'ok': True}
-    # Opened again, the panel would ask the server, which does not list it yet.
-    page.evaluate('''() => document.querySelector('[data-e2e=comment-icon]').addEventListener(
-      'click', () => { window.reopened = true; document.getElementById('list').innerHTML = ''; })''')
-    result = page.evaluate("command('comments')")
-    assert page.evaluate('window.reopened') is None
-    assert 'eu: Comentário novo' in [row['text'] for row in result['comments']]
-    assert not page.locator('#panel').is_visible()
+    assert page.evaluate('window.typed') == ['Comentário novo']
+    assert page.evaluate("document.getElementById('panel').style.left") == '3000px'
 
 
 def test_tiktok_comment_is_not_published_when_the_editor_rejects_the_text(page):

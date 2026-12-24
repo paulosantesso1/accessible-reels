@@ -1599,8 +1599,9 @@
     return list || null;
   }
   // The application limits the clicks of each command (MAX_CLICKS_BY_ACTION
-  // there: ten to read the comments, seven to publish), and the panel must
-  // still be opened and closed; a click over the limit would time out.
+  // there: eleven to read the comments, eight to publish), and the panel must
+  // still be opened, twice when the button first closes one left open, and
+  // closed; a click over the limit would time out.
   // Publishing also needs Responder, the field and Publicar.
   const LIST_EXPANSIONS = 8;
   const REPLY_EXPANSIONS = 2;
@@ -1780,10 +1781,11 @@
   async function openComments(video) {
     const button = findNearVideo(COMMENT_SELECTORS);
     if (!button) throw new Error("Não foi possível localizar o botão de comentários.");
-    // Left open by a comment just published, or by the person: the button would
-    // close it, and the list read again from the server would not have the new
-    // comment yet.
-    if (!commentPanelOpen()) {
+    const wasOpen = commentPanelOpen();
+    await clickUncovered(button);
+    await sleep(1200);
+    if (wasOpen && !commentPanelOpen()) {
+      // The same button closes a panel that was already open.
       await clickUncovered(button);
       await sleep(1200);
     }
@@ -2386,7 +2388,6 @@
       const text = normalizedText(typeof argument === "object" ? argument.text : String(argument || ""));
       if (!text) throw new Error("Digite um comentário antes de publicar.");
       await openComments(video);
-      let published = false;
       try {
         const replyTo = typeof argument === "object" ? argument.replyTo : "";
         const editors = () => [...document.querySelectorAll(
@@ -2465,29 +2466,18 @@
         // page may show the comment differently from how it was typed, or late.
         const answer = () => [...(window.__accessibleCommits || [])].reverse()
           .find(entry => entry.path.includes("/comment/publish") && entry.at >= clickedAt);
-        // TikTok puts the new comment at the top of the open panel; opened again,
-        // the panel asks the server, whose list does not have it yet. So the panel
-        // stays open and the list the application reads next shows it.
-        const shownNow = async () => {
-          published = true;
-          for (const limit = Date.now() + 3000; Date.now() < limit && withText() <= before; ) await sleep(150);
-          return {};
-        };
         const deadline = Date.now() + 8000;
         while (Date.now() < deadline) {
           await sleep(200);
           const commit = answer();
-          if (commit?.ok) return await shownNow();
+          if (commit?.ok) return {};
           if (commit) {
             throw new Error(commit.message
               ? `O TikTok recusou o comentário: ${commit.message}`
               : "O TikTok recusou o comentário. Nada foi publicado.");
           }
           if (sameVideo() && !(editor.isConnected && normalizedText(editor.textContent)) &&
-              withText() > before) {
-            published = true;
-            return {};
-          }
+              withText() > before) return {};
         }
         const unconfirmed = new Error("O envio não foi confirmado. Confira os comentários antes de tentar novamente.");
         // Where it stopped, without the comment's text: no publish request answered
@@ -2502,7 +2492,7 @@
       } finally {
         // Same reasoning as the "comments" handler: don't let a failed close
         // mask a comment that was already confirmed as posted above.
-        if (!published) try { await closeComments(); } catch (_) {}
+        try { await closeComments(); } catch (_) {}
       }
     }
     if (action === "close_comments") {

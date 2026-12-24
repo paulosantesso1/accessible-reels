@@ -24,11 +24,12 @@ ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description'
            'profile_follow', 'collect_search_results', 'download_link', 'diagnostics', 'own_profile', 'library_step', 'search_step',
            'post_comment', 'toggle_live_chat', 'read_live_chat', 'open_video'}
 # Clicks and key presses a page may ask for in one command. Replying opens the
-# comments, may expand two threads, then presses Responder, the field, Publicar
-# and the close button. Reading the comments opens and closes the panel and
-# opens up to eight "Ver respostas", so the replies are listed too.
+# comments (twice when the button first closes a panel left open), may expand two
+# threads, then presses Responder, the field, Publicar and the close button.
+# Reading the comments opens and closes the panel the same way and opens up to
+# eight "Ver respostas", so the replies are listed too.
 MAX_CLICKS = 4
-MAX_CLICKS_BY_ACTION = {'post_comment': 7, 'comments': 10}
+MAX_CLICKS_BY_ACTION = {'post_comment': 8, 'comments': 11}
 # Reading scrolls the whole list, and a reply scrolls it again to find its comment.
 ACTION_TIMEOUT_MS = {'comments': 40000, 'post_comment': 60000}
 # Longest comment any supported network accepts; anything longer is refused before typing.
