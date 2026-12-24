@@ -110,6 +110,9 @@ class EmbeddedFocusMixin:
         if self._pending_page_focus is not view or self.current() is not view:
             return
         self._pending_page_focus = None
+        client = getattr(self, 'clients', {}).get(getattr(self, '_active_name', None))
+        if client is not None:
+            client.end_quiet()
         view.SetFocus()
         # SetFocus alone can stop at the WebView2 host pane, outside RootWebArea.
         # Explicit DOM focus gives NVDA a real page element and tab position.

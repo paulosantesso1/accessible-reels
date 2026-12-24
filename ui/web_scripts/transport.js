@@ -65,13 +65,63 @@
       return await new Promise(resolve => listener({type:'accessible-reels-command',platform,action,argument}, {}, resolve));
     } finally { commandToken = null; }
   };
+  // One short step of a search: read the cards on the page, then ask for more.
+  // The page stays open between steps and after the limit, so a higher limit
+  // goes on from where the last one stopped.
+  globalThis.__accessibleSearchStep = async ({read, advance, limit, resume}) => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const state = globalThis.__accessibleSearch ||= {items: new Map(), idle: 0, started: Date.now()};
+    if (resume) state.idle = 0;
+    const before = state.items.size;
+    const absorb = () => {
+      for (const item of read(state.items.size)) if (!state.items.has(item.url)) state.items.set(item.url, item);
+    };
+    absorb();
+    while (!state.items.size && Date.now() - state.started < 12000) { await sleep(250); absorb(); }
+    state.idle = state.items.size > before ? 0 : state.idle + 1;
+    const done = !state.items.size || state.items.size >= limit || state.idle >= 8;
+    if (!done) { advance(); await sleep(700); }
+    return {results: [...state.items.values()].slice(0, limit), done};
+  };
+  // Read-only and outside the command queue: the Player's sliders ask for it
+  // when they take the focus, and that must never hold back a real command.
+  globalThis.__accessiblePosition = () => {
+    const video = globalThis.__accessibleActiveVideo?.();
+    if (!video) return null;
+    const state = {position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : null,
+                   paused: video.paused, volume: video.muted ? 0 : video.volume};
+    // Whether the video is liked or saved, when the page shows it: the Player's
+    // buttons are then named for what they will do instead of for both.
+    for (const [key, read] of [['liked', '__accessibleLikeState'], ['favorited', '__accessibleFavoriteState'],
+                               ['following', '__accessibleFollowState']]) {
+      try {
+        const value = globalThis[read]?.();
+        if (typeof value === 'boolean') state[key] = value;
+      } catch (_error) {
+      }
+    }
+    try {
+      const shown = globalThis.__accessibleHasFollowButton?.();
+      if (typeof shown === 'boolean') state.follow_button = shown;
+    } catch (_error) {
+    }
+    return state;
+  };
   globalThis.__accessibleSetActive = active => {
     globalThis.__accessibleNetworkActive = Boolean(active);
     if (!active) document.querySelectorAll('video,audio').forEach(v => v.pause());
   };
   globalThis.__accessibleNetworkActive = true;
+  // A page opened only to list videos must not play one. The tab's storage tells
+  // the next document before it can start anything; the app confirms it on load.
+  let quiet = false;
+  try { quiet = sessionStorage.getItem('accessible-reels-quiet') === '1'; } catch (_) {}
+  globalThis.__accessibleSetQuiet = value => {
+    quiet = Boolean(value);
+    if (quiet) document.querySelectorAll('video,audio').forEach(v => v.pause());
+  };
   document.addEventListener('play', event => {
-    if (!globalThis.__accessibleNetworkActive && event.target instanceof HTMLMediaElement) event.target.pause();
+    if ((quiet || !globalThis.__accessibleNetworkActive) && event.target instanceof HTMLMediaElement) event.target.pause();
   }, true);
 })();
 (() => {

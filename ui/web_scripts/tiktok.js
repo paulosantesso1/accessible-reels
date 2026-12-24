@@ -411,6 +411,15 @@
     return null;
   }
 
+  function sameProfile(first, second) {
+    try {
+      const path = value => decodeURIComponent(new URL(value, location.href).pathname).replace(/\/+$/, "").toLowerCase();
+      return path(first) === path(second);
+    } catch (_) {
+      return null;
+    }
+  }
+
   function isExpectedProfile(expectedProfileUrl) {
     try {
       const expected = new URL(expectedProfileUrl);
@@ -751,6 +760,20 @@
 
   function normalizedText(value) {
     return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  }
+  // An emoji the page draws as an image is read from its alt text, so a comment
+  // reads as it was typed. Other images, such as avatars named after the author, stay out.
+  const EMOJI_ALT = /^[^\p{L}\p{N}\s]{1,16}$/u;
+  function shownText(element) {
+    if (!element) return "";
+    if (![...element.querySelectorAll("img[alt]")].some(img => EMOJI_ALT.test(img.alt))) {
+      return element.innerText || "";
+    }
+    const copy = element.cloneNode(true);
+    copy.querySelectorAll("img[alt]").forEach(img => {
+      if (EMOJI_ALT.test(img.alt)) img.replaceWith(img.alt);
+    });
+    return copy.textContent || "";
   }
 
   async function copyLinkFromTikTok(video) {
@@ -1114,7 +1137,10 @@
     let author = query([
       "[data-e2e=video-author-uniqueid]", "[data-e2e=browse-username]",
     ]);
-    author ||= profile ? `@${profile.handle}` : "";
+    // The feed may show the name as "@" and a row of unreadable characters
+    // (December 2026: U+FFF4); the profile link's handle is read instead.
+    const readable = /[\p{L}\p{N}\p{S}]/u.test(author.replace(/[\p{Cn}\p{Co}\p{Cs}\p{Cf}]/gu, ""));
+    if (!readable) author = profile ? `@${profile.handle}` : "";
     if (author && !author.startsWith("@")) author = `@${author}`;
     const description = query([
       "[data-e2e=video-desc]", "[data-e2e=browse-video-desc]",
@@ -1154,7 +1180,7 @@
     };
   }
 
-  function collectSearchResults() {
+  function collectSearchResults(max = 50) {
     const results = [];
     const seen = new Set();
     for (const anchor of document.querySelectorAll("a[href*='/video/']")) {
@@ -1180,7 +1206,7 @@
         author: decodeURIComponent(author),
         description
       });
-      if (results.length >= 50) break;
+      if (results.length >= max) break;
     }
     return {results};
   }
@@ -1274,6 +1300,37 @@
     "[role=button][aria-label*='seguir' i]", "[role=button][aria-label*='follow' i]",
     "[role=button][aria-label*='seguindo' i]", "[role=button][aria-label*='following' i]"
   ];
+  // The author's follow button. Away from the video only TikTok's own names are
+  // trusted: a button merely labelled "Seguir" there may belong to a suggested
+  // account or to someone in the comments.
+  function feedFollowButton() {
+    const video = activeVideo();
+    if (!video) return null;
+    for (const ancestor of ancestorsFor(video)) {
+      for (const selector of FEED_FOLLOW_SELECTORS) {
+        const match = [...ancestor.querySelectorAll(selector)].find(visible);
+        if (match) return match.closest("button, [role=button]") || match;
+      }
+    }
+    for (const selector of FEED_FOLLOW_SELECTORS.filter(item => item.includes("data-e2e"))) {
+      const match = [...document.querySelectorAll(selector)].find(visible);
+      if (match) return match.closest("button, [role=button]") || match;
+    }
+    return null;
+  }
+  // Also an unnamed button whose own text starts with Seguir, but only around the video.
+  function followButton(video) {
+    const named = feedFollowButton();
+    if (named || !video) return named;
+    for (const ancestor of ancestorsFor(video)) {
+      const button = [...ancestor.querySelectorAll("button, [role=button]")].find(element => {
+        const text = normalizedText(element.getAttribute("aria-label") || element.textContent).toLowerCase();
+        return visible(element) && /^(seguir|follow|seguindo|following)\b/.test(text);
+      });
+      if (button) return button;
+    }
+    return null;
+  }
   const LIKE_SELECTORS = [
     "[data-e2e=like-button]", "[data-e2e=like-icon]", "[data-e2e=browse-like-icon]",
     "[role=button][aria-label*='curtir' i]", "[role=button][aria-label*='like' i]",
@@ -1452,18 +1509,41 @@
   function commentText(item) {
     if (isCommentActionOrInput(item)) return "";
     const author = normalizedText(item.querySelector("[data-e2e^='comment-username']")?.innerText);
-    const body = normalizedText(item.querySelector(COMMENT_TEXT)?.innerText);
-    const raw = normalizedText(item.innerText);
+    const body = normalizedText(shownText(item.querySelector(COMMENT_TEXT)));
+    const raw = normalizedText(shownText(item));
     if (/^(adicionar coment[aá]rio|add a? comment)\b/i.test(raw)) return "";
     return author && body ? `${author}: ${body}` : (body || author || raw);
+  }
+  // The comments of December 2026 mark neither the date nor the like count: the
+  // date is the first text of the line that holds Responder ("12-9", "1 sem.
+  // atrás"), and the count sits in the comment's own like control, which TikTok
+  // names "Curtir vídeo". The older data-e2e markers are still read first.
+  function commentTime(item) {
+    const marked = normalizedText(item.querySelector("[data-e2e^='comment-time']")?.innerText);
+    if (marked) return marked;
+    const line = item.querySelector("[class*='CommentSubContentWrapper']");
+    const first = line && [...line.children].find(child => child.tagName === "SPAN");
+    return normalizedText(first?.innerText);
+  }
+  function commentLikes(item) {
+    const marked = normalizedText(item.querySelector("[data-e2e*='comment-like-count']")?.innerText);
+    if (marked) return marked;
+    const control = item.querySelector("[class*='DivLikeContainer']");
+    const count = normalizedText(control?.querySelector("span")?.innerText);
+    return /^\d[\d.,]*\s*(?:mil|mi|bi|k|m|b)?$/i.test(count) ? count : "";
+  }
+  // Replies of December 2026 sit beside the comment, in its reply container,
+  // instead of inside it.
+  function isReplyItem(item, all) {
+    return all.some(other => other !== item && other.contains(item)) ||
+      Boolean(item.parentElement?.closest("[class*='ReplyContainer']"));
   }
   function commentRows() {
     const all = commentElements();
     return all.map(item => {
       let text = commentText(item);
       if (!text || /^(adicionar coment[aá]rio|add a? comment)\b/i.test(text.trim())) return null;
-      const isReply = all.some(other => other !== item && other.contains(item));
-      if (isReply && !text.startsWith('↳') && !text.startsWith('[Resposta]')) {
+      if (isReplyItem(item, all) && !text.startsWith('↳') && !text.startsWith('[Resposta]')) {
         text = "[Resposta] " + text;
       }
       // Ids never repeat, so a list built earlier can not point at another comment.
@@ -1472,8 +1552,37 @@
         id = `accessible-reels-comment-${++nextCommentId}`;
         item.setAttribute("data-accessible-reels-comment-id", id);
       }
-      return {id, text};
+      const row = {id, text};
+      // When and how liked, as shown beside the comment. The app only compares
+      // them to order the list, and leaves out what the page did not show.
+      const time = commentTime(item);
+      const likes = commentLikes(item);
+      if (time) row.time = time;
+      if (likes) row.likes = likes;
+      return row;
     }).filter(Boolean);
+  }
+  // Adds one pass of rows, read in the page's order, to the ones kept so far. A
+  // row seen for the first time goes right after the row before it on the page,
+  // so replies opened later stay under the comment they answer, not at the end.
+  function mergeCommentRows(kept, rows) {
+    const known = new Set(kept.map(row => row.id));
+    let previous = null;
+    rows.forEach((row, index) => {
+      const at = kept.findIndex(item => item.id === row.id);
+      if (at !== -1) {
+        kept[at] = row;
+      } else if (previous !== null) {
+        kept.splice(kept.findIndex(item => item.id === previous) + 1, 0, row);
+      } else {
+        // Nothing before it on the page is kept: it goes before the next kept row.
+        const next = rows.slice(index + 1).find(item => known.has(item.id));
+        const before = next ? kept.findIndex(item => item.id === next.id) : -1;
+        kept.splice(before === -1 ? kept.length : before, 0, row);
+      }
+      previous = row.id;
+    });
+    return kept;
   }
   function commentScrollContainer() {
     const list = document.querySelector(COMMENT_LIST);
@@ -1489,9 +1598,13 @@
     }
     return list || null;
   }
-  // The application limits the clicks of each command (MAX_CLICKS there), and
-  // the panel must still be opened and closed; a click over it would time out.
-  const MAX_EXPANSIONS = 2;
+  // The application limits the clicks of each command (MAX_CLICKS_BY_ACTION
+  // there: eleven to read the comments, eight to publish), and the panel must
+  // still be opened, twice when the button first closes one left open, and
+  // closed; a click over the limit would time out.
+  // Publishing also needs Responder, the field and Publicar.
+  const LIST_EXPANSIONS = 8;
+  const REPLY_EXPANSIONS = 2;
   // Controls that load more replies, only inside the comments. The options menu
   // of a comment or video is also named "Mais", so a generic name is not enough.
   function replyExpanders() {
@@ -1501,7 +1614,7 @@
     )]));
     return [...controls].filter(control => visible(control) && (
       control.matches("[data-e2e*='view-more' i], [class*='DivMoreButton']") ||
-      /^(ver|view|mostrar|show|carregar|load)\b.*(mais|more|respost|repl)/i.test(controlName(control))
+      /^(ver|visualizar|view|mostrar|show|carregar|load)\b.*(mais|more|respost|repl)/i.test(controlName(control))
     ));
   }
   // Logged when Responder is not found: the shape of the comment, never its text or author.
@@ -1628,11 +1741,54 @@
     if (dialog) throw blockingDialogError(dialog, purpose);
     await trustedClick(button);
   }
+  // An empty list says nothing by itself: the video may have no comments, have
+  // them turned off, or the page may not have loaded them. The counter beside the
+  // comment button and the notice in the panel tell which.
+  const NO_COMMENTS_NOTICE = /seja (o|a) primeir[oa] a comentar|be the first to comment|nenhum coment[aá]rio|no comments yet|ainda n[aã]o h[aá] coment/i;
+  const COMMENTS_OFF_NOTICE = /coment[aá]rios (est[aã]o|foram) (desativad|desligad|restrit)|comments (are|have been) (turned off|disabled|limited)/i;
+  function countValue(text) {
+    const match = normalizedText(text).match(/^(\d[\d.,]*)\s*(mil|mi|k|m|b)?$/i);
+    if (!match) return null;
+    const number = parseFloat(match[1].replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+    return Number.isFinite(number) ? {value: number, text: normalizedText(text)} : null;
+  }
+  function shownCommentCount(button) {
+    if (!button) return null;
+    for (let node = button, level = 0; node && level < 4; node = node.parentElement, level++) {
+      const counter = node.querySelector("[data-e2e*='comment-count' i]");
+      if (counter) return countValue(counter.innerText);
+    }
+    const label = normalizedText(button.getAttribute("aria-label"));
+    const inLabel = label.match(/(\d[\d.,]*\s*(?:mil|mi|k|m|b)?)\s*(?:coment|comment)/i);
+    return inLabel ? countValue(inLabel[1]) : null;
+  }
+  function commentAreaText() {
+    return [...document.querySelectorAll(`${COMMENT_LIST}, [class*='comment' i], [data-e2e*='comment' i]`)]
+      .filter(visible).map(element => element.innerText || "").join("\n");
+  }
+  function emptyComments(count) {
+    const area = commentAreaText();
+    if (COMMENTS_OFF_NOTICE.test(area)) throw new Error("Os comentários deste vídeo estão desativados.");
+    if (count && count.value > 0) {
+      throw new Error(`O TikTok mostra ${count.text} comentários neste vídeo, mas eles não carregaram. ` +
+        "Tente de novo ou confira pela página com F6.");
+    }
+    return {comments: [], empty: NO_COMMENTS_NOTICE.test(area) || count?.value === 0 ? "none" : "unknown"};
+  }
+  function commentPanelOpen() {
+    return commentRows().length > 0 || [...document.querySelectorAll("[data-e2e=comment-input]")].some(visible);
+  }
   async function openComments(video) {
     const button = findNearVideo(COMMENT_SELECTORS);
     if (!button) throw new Error("Não foi possível localizar o botão de comentários.");
+    const wasOpen = commentPanelOpen();
     await clickUncovered(button);
     await sleep(1200);
+    if (wasOpen && !commentPanelOpen()) {
+      // The same button closes a panel that was already open.
+      await clickUncovered(button);
+      await sleep(1200);
+    }
     const dialog = commentRows().length ? null : blockingDialog();
     if (dialog) throw blockingDialogError(dialog);
     commentsVideo = {video, source: video.currentSrc, link: snapshot().link};
@@ -1645,32 +1801,70 @@
       "[data-e2e*='close-icon' i], button[aria-label*='fechar' i], [role=button][aria-label*='fechar' i], " +
       "button[aria-label*='close' i], [role=button][aria-label*='close' i]"
     )].find(visible);
-    if (close) await trustedClick(close);
+    if (close) {
+      await trustedClick(close);
+    } else if (commentPanelOpen()) {
+      // The side panel has no close button: the comments button closes it.
+      const button = findNearVideo(COMMENT_SELECTORS);
+      if (button) await clickUncovered(button);
+    }
     commentsVideo = null;
   }
+  // The comment to answer is the one with exactly the text the person chose. An id
+  // alone is not enough (the panel is built again between reading and publishing)
+  // and a partial match could answer "ana: legal demais" for "ana: legal".
+  function findCommentRow(rows, identifier, text) {
+    const wanted = cleanCommentText(text);
+    if (!wanted) return null;
+    const same = row => cleanCommentText(row.text) === wanted;
+    return rows.find(row => row.id === identifier && same(row)) || rows.find(same) || null;
+  }
+  // Brings the end of the list into view, where TikTok loads more comments.
+  function scrollCommentList() {
+    // The last comment first: shown after the end, it would pull the list back
+    // from the space below it, which must be in view for more to load.
+    const items = commentElements();
+    if (items.length) {
+      try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+    }
+    const container = commentScrollContainer();
+    if (container && container.scrollHeight > container.clientHeight) {
+      container.scrollTop = container.scrollHeight;
+      container.dispatchEvent(new Event('scroll', {bubbles: true}));
+    }
+    const candidates = document.querySelectorAll(COMMENT_LIST);
+    for (const el of candidates) {
+      if (el.scrollHeight > el.clientHeight + 20) {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll', {bubbles: true}));
+      }
+    }
+  }
+  // Reopened comments start again from the first ones, so a comment further
+  // down only shows up after scrolling the list as when it was read.
+  async function findCommentScrolling(find) {
+    let known = 0, stale = 0;
+    for (const deadline = Date.now() + 18000; ; ) {
+      const found = find();
+      const count = commentRows().length;
+      stale = count > known ? 0 : stale + 1;
+      known = Math.max(known, count);
+      if (found || stale >= 6 || Date.now() >= deadline) return found || null;
+      scrollCommentList();
+      await sleep(500);
+    }
+  }
   async function replyToComment(identifier, text) {
-    let rows = commentRows();
     const searchId = String(identifier || "").trim();
-    const cleanSearchText = cleanCommentText(text);
-    let target = (searchId && rows.find(item => item.id === searchId)) ||
-      (cleanSearchText && rows.find(item => cleanCommentText(item.text) === cleanSearchText)) ||
-      (cleanSearchText && rows.find(item => {
-        const itemClean = cleanCommentText(item.text);
-        return itemClean.includes(cleanSearchText) || cleanSearchText.includes(itemClean);
-      }));
+    const find = () => findCommentRow(commentRows(), searchId, text);
+    let target = find();
     if (!target) {
-      const expandButtons = replyExpanders().slice(0, MAX_EXPANSIONS);
+      const expandButtons = replyExpanders().slice(0, REPLY_EXPANSIONS);
       if (expandButtons.length > 0) {
         for (const btn of expandButtons) await trustedClick(btn);
         await sleep(300);
-        rows = commentRows();
-        target = (searchId && rows.find(item => item.id === searchId)) ||
-          (cleanSearchText && rows.find(item => cleanCommentText(item.text) === cleanSearchText)) ||
-          (cleanSearchText && rows.find(item => {
-            const itemClean = cleanCommentText(item.text);
-            return itemClean.includes(cleanSearchText) || cleanSearchText.includes(itemClean);
-          }));
       }
+      target = await findCommentScrolling(find);
     }
     if (!target) throw new Error("O comentário selecionado não está mais disponível.");
     const element = document.querySelector(`[data-accessible-reels-comment-id="${CSS.escape(target.id)}"]`);
@@ -1685,16 +1879,20 @@
   }
 
   // The logged-in account's own profile link is in the side navigation.
+  function ownProfileUrl() {
+    const link = document.querySelector('[data-e2e="nav-profile"]');
+    const handle = ((link && link.getAttribute("href")) || "").match(/^\/(@[^/?#]+)/)?.[1];
+    return handle ? `https://www.tiktok.com/${handle}` : null;
+  }
   async function ownProfile() {
     const deadline = Date.now() + 10000;
-    let handle = "";
-    while (!handle && Date.now() < deadline) {
-      const link = document.querySelector('[data-e2e="nav-profile"]');
-      handle = ((link && link.getAttribute("href")) || "").match(/^\/(@[^/?#]+)/)?.[1] || "";
-      if (!handle) await sleep(250);
+    let url = ownProfileUrl();
+    while (!url && Date.now() < deadline) {
+      await sleep(250);
+      url = ownProfileUrl();
     }
-    if (!handle) throw new Error("Entre na sua conta do TikTok pela página (F6) para ver seus vídeos.");
-    return {profile_url: `https://www.tiktok.com/${handle}`};
+    if (!url) throw new Error("Entre na sua conta do TikTok pela página (F6) para ver seus vídeos.");
+    return {profile_url: url};
   }
 
   // Profile tabs of the logged-in account. The activity panel has buttons with
@@ -1702,16 +1900,23 @@
   const LIBRARY_TABS = {
     liked: {
       item: '[data-e2e="user-liked-item"]',
+      source: "/api/favorite/item_list/",
       tab: () => document.querySelector('[data-e2e="liked-tab"]') || findProfileTab(/^(curtid|liked)/i),
       name: "Curtidos"
     },
     favorites: {
       item: '[data-e2e="favorites-item"]',
+      source: "/api/user/collect/item_list/",
       tab: () => document.querySelector('[data-e2e="favorites-tab"]') || findProfileTab(/^(favorit|saved|salvo)/i),
       name: "Favoritos"
     }
   };
   const LIBRARY_LIMIT = 500;
+  // TikTok adds the next cards a little over a second after a scroll. Waiting for them,
+  // instead of a fixed pause, spares the step that would find the page unchanged.
+  const LIBRARY_GROWTH_WAIT_MS = 2000;
+  // Steps in a row without a new card before the list counts as complete.
+  const LIBRARY_IDLE_STEPS = 3;
 
   function findProfileTab(pattern) {
     return [...document.querySelectorAll('[role="tab"]')].find(
@@ -1721,7 +1926,8 @@
 
   // One short step of a progressive listing. The page keeps its own state, so
   // the caller can poll while the list is already in use: open the tab once,
-  // then every call harvests the cards in view and scrolls for more.
+  // then every call harvests the cards in view and scrolls for more. TikTok's own
+  // answer tells when the list is over; without it, several calls with nothing new do.
   async function libraryStep(kind) {
     const spec = LIBRARY_TABS[kind];
     if (!spec) throw new Error("Lista desconhecida.");
@@ -1729,11 +1935,17 @@
     if (!state || state.kind !== kind) {
       state = window.__accessibleLibrary = {kind, items: new Map(), idle: 0, opened: false};
     }
+    const sent = () => window.__accessibleLists?.get(spec.source);
+    const ended = () => sent()?.more === false;
+    const complete = () => ended() && state.items.size >= sent().count;
+    // Timings only (no addresses or text), so the app can log where a slow listing spends its time.
+    const timing = {open_ms: 0, scroll_ms: 0, visibility: document.visibilityState};
+    const stepStart = Date.now();
+    let deadline = stepStart + 10000;
     if (!state.opened) {
-      let deadline = Date.now() + 10000;
       let tab = spec.tab();
       while (!tab && Date.now() < deadline) {
-        await sleep(250);
+        await sleep(50);
         tab = spec.tab();
       }
       if (!tab) throw new Error(`Não encontrei a aba ${spec.name} no seu perfil. Verifique se está logado (F6).`);
@@ -1741,12 +1953,36 @@
         try { await trustedClick(tab); } catch (_error) { tab.click(); }
       }
       deadline = Date.now() + 10000;
-      while (!document.querySelector(spec.item) && Date.now() < deadline) await sleep(250);
+      while (!document.querySelector(spec.item) && !ended() && Date.now() < deadline) await sleep(50);
       state.opened = true;
+      timing.open_ms = Date.now() - stepStart;
     }
     const before = state.items.size;
-    const items = [...document.querySelectorAll(spec.item)];
-    for (const item of items) {
+    harvestLibrary(spec, state);
+    // Waits for the cards the last step's scroll asked for (timed as scroll_ms). New videos are
+    // counted by link, not by cards: the grid may drop cards that scrolled away.
+    const waitStart = Date.now();
+    deadline = waitStart + LIBRARY_GROWTH_WAIT_MS;
+    while (state.items.size === before && !complete() && Date.now() < deadline) {
+      await sleep(50);
+      harvestLibrary(spec, state);
+    }
+    timing.scroll_ms = Date.now() - waitStart;
+    if (state.items.size > before) state.idle = 0; else state.idle += 1;
+    const done = state.items.size >= LIBRARY_LIMIT || complete() || (ended() && state.idle > 0) ||
+      state.idle >= LIBRARY_IDLE_STEPS;
+    const cards = [...document.querySelectorAll(spec.item)];
+    timing.cards = cards.length;
+    if (!done) {
+      // TikTok loads more cards only when the last row reaches the viewport.
+      cards.pop()?.scrollIntoView({block: "end"});
+      window.scrollBy(0, window.innerHeight);
+    }
+    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done, timing};
+  }
+
+  function harvestLibrary(spec, state) {
+    for (const item of document.querySelectorAll(spec.item)) {
       const anchor = item.querySelector('a[href*="/video/"]');
       if (!anchor) continue;
       let url;
@@ -1763,15 +1999,6 @@
                                     anchor.getAttribute("aria-label") || anchor.title || "")
       });
     }
-    if (state.items.size > before) state.idle = 0; else state.idle += 1;
-    const done = state.items.size >= LIBRARY_LIMIT || state.idle >= 5;
-    if (!done) {
-      // TikTok loads more cards only when the last row reaches the viewport.
-      if (items.length) items[items.length - 1].scrollIntoView({block: "end"});
-      window.scrollBy(0, window.innerHeight);
-      await sleep(700);
-    }
-    return {results: [...state.items.values()].slice(0, LIBRARY_LIMIT), library: kind, done};
   }
 
   async function leavePhotoPosts(action) {
@@ -1781,9 +2008,55 @@
     return snapshot();
   }
 
+  // How long TikTok may take to draw a video opened inside the page before the
+  // app gives up and loads its address instead.
+  const OPEN_VIDEO_WAIT_MS = 6000;
+
+  // Opens a video the way TikTok's own links do: the page stays, its router draws
+  // the video and fetches only that video's data. Loading /@user/video/ID as a new
+  // document is what TikTok refuses after a burst of videos opened in a row.
+  // Answers {opened: false} when the router did not draw it; the app then loads
+  // the address as before.
+  async function openVideo(argument) {
+    let target;
+    try { target = new URL(String(argument || ""), location.href); } catch (_error) { target = null; }
+    const match = target && target.hostname === "www.tiktok.com" &&
+      target.pathname.match(/^\/@[^/]+\/video\/(\d{5,22})\/?$/);
+    if (!match) throw new Error("Endereço de vídeo inválido.");
+    // A login or error page has no router able to draw the video.
+    if (/\/login/.test(location.pathname) || !window.__reactRouterVersion) return {opened: false};
+    const id = match[1];
+    const shown = () => {
+      const video = activeVideo();
+      const wrapper = video?.closest("[id^='xgwrapper-']");
+      return Boolean(wrapper && wrapper.id.endsWith(`-${id}`) && (video.currentSrc || video.getAttribute("src")));
+    };
+    if (location.pathname.replace(/\/$/, "") !== target.pathname.replace(/\/$/, "")) {
+      history.pushState({}, "", target.pathname);
+      // The router reads the address again on popstate, as after "back".
+      window.dispatchEvent(new PopStateEvent("popstate", {state: {}}));
+    }
+    const deadline = Date.now() + OPEN_VIDEO_WAIT_MS;
+    while (!shown() && Date.now() < deadline) await sleep(150);
+    return {opened: shown()};
+  }
+
   async function execute(action, argument) {
+    if (action === "open_video") return openVideo(argument);
     if (action === "own_profile") return ownProfile();
     if (action === "library_step") return libraryStep(argument);
+    if (action === "search_step") {
+      if (/\/login/.test(location.pathname)) throw new Error("Faça login no TikTok pela página (F6).");
+      return globalThis.__accessibleSearchStep({
+        ...argument,
+        read: () => collectSearchResults(Infinity).results,
+        advance: () => {
+          // More cards load only when the last row reaches the viewport.
+          [...document.querySelectorAll("a[href*='/video/']")].pop()?.scrollIntoView({block: "end"});
+          window.scrollBy(0, window.innerHeight);
+        }
+      });
+    }
     // The top-level page can finish loading before TikTok mounts the first
     // video. Both explicit playback and the automatic details refresh run at
     // that boundary, so give the player time to appear instead of reporting a
@@ -1810,8 +2083,7 @@
       let lastGrowthAt = 0;
       let profileScrolls = 0;
       const collectingProfile = argument === "profile";
-      const collectingMore = argument?.mode === "more";
-      const requiredSearchScrolls = collectingMore ? 12 : 8;
+      const requiredSearchScrolls = 8;
       do {
         const result = collectSearchResults();
         const before = collected.size;
@@ -1847,6 +2119,16 @@
       return {position: video.currentTime};
     }
     if (["author", "description", "copy_link", "refresh_info", "download_link"].includes(action)) {
+      if (action === "refresh_info") {
+        // The feed mounts the author and the description in a layer of its
+        // own, some hundred milliseconds after the video. The automatic
+        // refresh runs right at that boundary; reading then would keep "not
+        // found" on screen for a video that does show both.
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline && activeVideo() && snapshot().author === "Autor não encontrado") {
+          await sleep(150);
+        }
+      }
       const info = snapshot();
       if (action === "author") {
         const btn = findNearVideo(FEED_FOLLOW_SELECTORS);
@@ -2016,16 +2298,11 @@
       const info = snapshot();
       if (!info.profile_url) throw new Error("Não foi possível identificar o autor para conferir o seguimento.");
       if (activeVideo() !== video) throw new Error("O vídeo mudou. Repita a ação no vídeo atual.");
-      let button = findNearVideo(FEED_FOLLOW_SELECTORS);
-      if (!button) {
-        for (const ancestor of ancestorsFor(video)) {
-          button = [...ancestor.querySelectorAll("button, [role=button]")].find(element => {
-            const text = normalizedText(element.getAttribute("aria-label") || element.textContent).toLowerCase();
-            return visible(element) && /^(seguir|follow|seguindo|following)\b/.test(text);
-          });
-          if (button) break;
-        }
+      // A state read on the profile belongs to that profile's author only.
+      if (argument?.profile_url && sameProfile(argument.profile_url, info.profile_url) === false) {
+        throw new Error("O vídeo mudou. Escolha Seguir de novo no vídeo atual.");
       }
+      const button = followButton(video);
       if (!button) throw new Error("Este vídeo não oferece um botão para seguir ou deixar de seguir.");
       const visibleState = followState(button);
       const knownState = typeof argument?.known_follow_state === "boolean" ? argument.known_follow_state : null;
@@ -2035,9 +2312,23 @@
         return {...info, needs_follow_state: true, follow_click_sent: false};
       }
       const before = visibleState === null ? knownState : visibleState;
+      const clickedAt = Date.now();
       await trustedClick(button, true, true);
-      await sleep(1200);
-      return {...info, expected_state: !before, follow_click_sent: true};
+      // TikTok's answer to the click: the button changes even when it refuses.
+      let commit = null;
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline && !commit) {
+        await sleep(150);
+        commit = [...(window.__accessibleCommits || [])].reverse()
+          .find(entry => entry.path.includes("/commit/follow/") && entry.at >= clickedAt) || null;
+      }
+      if (commit && !commit.ok) {
+        const reason = commit.message ? ` Motivo: ${commit.message}` : "";
+        throw new Error(`O TikTok recusou a alteração de seguimento de ${info.author}.${reason}`);
+      }
+      if (!commit) await sleep(400);
+      return {...info, expected_state: !before, follow_click_sent: true, follow_commit: Boolean(commit),
+              follow_status: Number.isInteger(commit?.follow_status) ? commit.follow_status : null};
     }
     if (action === "not_interested") return markNotInterested();
     if (action === "toggle_like") {
@@ -2051,36 +2342,20 @@
         "Não foi possível localizar o botão Favoritar.", "favoritar", "/api/item/collect/")};
     }
     if (action === "comments") {
+      // Read before opening, while the counter is beside the button.
+      const count = shownCommentCount(findNearVideo(COMMENT_SELECTORS));
       // Outside the try: when the panel did not open there is nothing to close,
       // and closing would press the close button of some other dialog.
       await openComments(video);
       try {
-        const container = commentScrollContainer();
-        const accumulated = new Map();
-        for (const item of commentRows()) {
-          accumulated.set(item.id, item);
-        }
-        let lastCount = accumulated.size;
+        const accumulated = mergeCommentRows([], commentRows());
+        let lastCount = accumulated.length;
         let staleCount = 0;
-        let expansionsLeft = MAX_EXPANSIONS;
+        let expansionsLeft = LIST_EXPANSIONS;
         const expanded = new WeakSet();
         const deadline = Date.now() + 18000;
         while (Date.now() < deadline && staleCount < 6) {
-          if (container && container.scrollHeight > container.clientHeight) {
-            container.scrollTop = container.scrollHeight;
-            container.dispatchEvent(new Event('scroll', {bubbles: true}));
-          }
-          const candidates = document.querySelectorAll(COMMENT_LIST);
-          for (const el of candidates) {
-            if (el.scrollHeight > el.clientHeight + 20) {
-              el.scrollTop = el.scrollHeight;
-              el.dispatchEvent(new Event('scroll', {bubbles: true}));
-            }
-          }
-          const items = commentElements();
-          if (items.length) {
-            try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
-          }
+          scrollCommentList();
           const expanders = expansionsLeft > 0 ? replyExpanders() : [];
           for (const button of expanders.filter(item => !expanded.has(item)).slice(0, expansionsLeft)) {
             expanded.add(button);
@@ -2088,17 +2363,15 @@
             try { await trustedClick(button); } catch (_) {}
           }
           await sleep(500);
-          for (const item of commentRows()) {
-            accumulated.set(item.id, item);
-          }
-          if (accumulated.size > lastCount) {
-            lastCount = accumulated.size;
+          mergeCommentRows(accumulated, commentRows());
+          if (accumulated.length > lastCount) {
+            lastCount = accumulated.length;
             staleCount = 0;
           } else {
             staleCount++;
           }
         }
-        return {comments: Array.from(accumulated.values())};
+        return accumulated.length ? {comments: accumulated} : emptyComments(count);
       } finally {
         // Best-effort: a failed close must not discard comments already
         // read successfully above by replacing the return with this error.
@@ -2180,17 +2453,42 @@
           throw error;
         }
         if (!sameVideo()) throw new Error("O vídeo mudou. O comentário não foi enviado.");
-        await trustedClick(post);
         const shown = () => commentRows().map(row => normalizedText(row.text)).concat(
           [...document.querySelectorAll("[data-e2e=comment-level-2], [data-e2e=comment-reply-item]")]
-            .filter(visible).map(element => normalizedText(element.innerText)));
-        const deadline = Date.now() + 5000;
+            .filter(visible).map(element => normalizedText(shownText(element))));
+        // Someone else's "kkk" already on the page is not this one: the text must
+        // appear once more than it did before Publicar.
+        const withText = () => shown().filter(row => row.includes(text)).length;
+        const before = withText();
+        const clickedAt = Date.now();
+        await trustedClick(post);
+        // TikTok's answer to the publish request decides when there is one: the
+        // page may show the comment differently from how it was typed, or late.
+        const answer = () => [...(window.__accessibleCommits || [])].reverse()
+          .find(entry => entry.path.includes("/comment/publish") && entry.at >= clickedAt);
+        const deadline = Date.now() + 8000;
         while (Date.now() < deadline) {
           await sleep(200);
+          const commit = answer();
+          if (commit?.ok) return {};
+          if (commit) {
+            throw new Error(commit.message
+              ? `O TikTok recusou o comentário: ${commit.message}`
+              : "O TikTok recusou o comentário. Nada foi publicado.");
+          }
           if (sameVideo() && !(editor.isConnected && normalizedText(editor.textContent)) &&
-              shown().some(row => row.includes(text))) return {};
+              withText() > before) return {};
         }
-        throw new Error("O envio não foi confirmado. Confira os comentários antes de tentar novamente.");
+        const unconfirmed = new Error("O envio não foi confirmado. Confira os comentários antes de tentar novamente.");
+        // Where it stopped, without the comment's text: no publish request answered
+        // means the click sent nothing; a field still holding the text says the same.
+        unconfirmed.details = {
+          publish_answered: false,
+          field_still_filled: Boolean(editor.isConnected && normalizedText(editor.textContent)),
+          post_still_enabled: Boolean(post.isConnected && enabledControl(post)),
+          shown_before: before, shown_after: withText(),
+        };
+        throw unconfirmed;
       } finally {
         // Same reasoning as the "comments" handler: don't let a failed close
         // mask a comment that was already confirmed as posted above.
@@ -2252,6 +2550,20 @@
     throw new Error("Comando desconhecido recebido pela extensão.");
   }
 
+  // The Player reads the position of this video outside the command queue.
+  globalThis.__accessibleActiveVideo = activeVideo;
+  globalThis.__accessibleOwnProfile = ownProfileUrl;
+  globalThis.__accessibleLikeState = () =>
+    readState(findNearVideo(LIKE_SELECTORS), /descurtir|unlike|remove like/i, /curtir|like/i);
+  globalThis.__accessibleFavoriteState = () =>
+    readState(findNearVideo(FAVORITE_SELECTORS), /remover dos favoritos|remove from favorites|unfavorite/i,
+      /adicionar aos favoritos|favoritar|favorite/i);
+  // The same button "Seguir" would click, read only when it says its state in words
+  // ("Seguir", "Seguindo"): the icon on the avatar tells nothing.
+  globalThis.__accessibleFollowState = () => followState(feedFollowButton());
+  // TikTok shows no follow button for an author already followed, nor on the
+  // user's own videos: the Ações menu then leaves Seguir out.
+  globalThis.__accessibleHasFollowButton = () => activeVideo() ? Boolean(followButton(activeVideo())) : null;
   transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.type !== "accessible-reels-command") return false;
     execute(message.action, message.argument)

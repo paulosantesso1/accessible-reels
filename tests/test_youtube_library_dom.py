@@ -80,6 +80,13 @@ def run_steps(page, kind="liked", limit=60):
     return steps
 
 
+def test_youtube_library_steps_report_where_their_time_went(page):
+    step = page.evaluate("window.ytCommand('library_step', 'liked')")
+    timing = step["timing"]
+    assert set(timing) == {"open_ms", "classify_ms", "scroll_ms", "classified", "queued", "cards", "visibility"}
+    assert all(isinstance(timing[key], int) for key in timing if key != "visibility")
+
+
 def test_whole_playlist_is_scanned_and_only_real_shorts_are_listed(page):
     steps = run_steps(page)
     assert all(step["ok"] for step in steps)

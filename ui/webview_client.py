@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import math
 import uuid
 from pathlib import Path
@@ -20,24 +21,35 @@ PLATFORM_URLS = {'TikTok': 'https://www.tiktok.com/foryou', 'Instagram': 'https:
 ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description', 'copy_link',
            'refresh_info', 'volume_up', 'volume_down', 'speed_up', 'speed_down', 'toggle_mute', 'comments',
            'close_comments', 'toggle_like', 'toggle_favorite', 'toggle_follow', 'not_interested',
-           'profile_follow', 'collect_search_results', 'download_link', 'diagnostics', 'own_profile', 'library_step',
-           'post_comment', 'toggle_live_chat', 'read_live_chat'}
+           'profile_follow', 'collect_search_results', 'download_link', 'diagnostics', 'own_profile', 'library_step', 'search_step',
+           'post_comment', 'toggle_live_chat', 'read_live_chat', 'open_video'}
 # Clicks and key presses a page may ask for in one command. Replying opens the
-# comments, may expand two threads, then presses Responder, the field, Publicar
-# and the close button.
+# comments (twice when the button first closes a panel left open), may expand two
+# threads, then presses Responder, the field, Publicar and the close button.
+# Reading the comments opens and closes the panel the same way and opens up to
+# eight "Ver respostas", so the replies are listed too.
 MAX_CLICKS = 4
-MAX_CLICKS_BY_ACTION = {'post_comment': 7}
+MAX_CLICKS_BY_ACTION = {'post_comment': 8, 'comments': 11}
+# Reading scrolls the whole list, and a reply scrolls it again to find its comment.
+ACTION_TIMEOUT_MS = {'comments': 40000, 'post_comment': 60000}
 # Longest comment any supported network accepts; anything longer is refused before typing.
 MAX_COMMENT_LENGTH = 10000
 logger = get_logger()
 # Commands the app starts by itself right after a page loads. If the platform
 # immediately re-navigates to the same page, they are simply run again on the
 # new document instead of being reported to the user as a failure.
-AUTOMATIC_ACTIONS = {'play', 'refresh_info'}
+# Post-load steps the app runs by itself. A profile or search page that the site
+# loads again at the same address would otherwise cancel reading its videos.
+AUTOMATIC_ACTIONS = {'play', 'refresh_info', 'collect_search_results'}
 MAX_AUTOMATIC_REARMS = 2
 # A load error saying the navigation was "aborted" only means that another
 # navigation replaced it. It is a failure only if no page loads afterwards.
 ABORT_GRACE_MS = 4000
+# A refused result is loaded again after this long. TikTok refuses its video
+# pages for tens of seconds after a burst of requests, so retrying it at once
+# only lands inside the same refusal.
+RESULT_RETRY_MS = 1200
+TIKTOK_VIDEO_RETRY_MS = 20000
 # Instagram answers an unknown route with a 404 page titled "Page não está
 # disponível" / "Page isn't available". Right after a login the site itself can
 # redirect there; the app then returns to the Reels instead of leaving the user
@@ -69,6 +81,16 @@ def belongs_to_platform(url, platform):
         return False
 
 
+def is_tiktok_live_url(url):
+    """Whether the page is a live stream; the same rule as isLivePage in tiktok.js."""
+    if not isinstance(url, str) or not belongs_to_platform(url, 'TikTok'):
+        return False
+    parsed = urlsplit(url)
+    path = parsed.path.lower()
+    return (parsed.hostname == 'live.tiktok.com' or path == '/live' or path.startswith('/live/')
+            or re.fullmatch(r'/@[^/]+/live/?', path) is not None)
+
+
 def same_page_target(url, expected_url):
     """Compare a loaded top-level page with an exact callback destination."""
     try:
@@ -82,6 +104,16 @@ def same_page_target(url, expected_url):
                 and current_path == expected_path and not current.username and not current.password)
     except (TypeError, ValueError):
         return False
+
+
+# The first document of a new view has no storage to read: it starts quiet until
+# the app writes the choice there.
+QUIET_START = """try {
+  if (window === top && sessionStorage.getItem('accessible-reels-quiet') === null)
+    sessionStorage.setItem('accessible-reels-quiet', '1');
+} catch (_) {}"""
+# Asking for playback or for another video ends the silence of a listing page.
+PLAYBACK_ACTIONS = {'play', 'toggle', 'next', 'previous', 'open_video'}
 
 
 def scripts_for(platform):
@@ -100,9 +132,12 @@ def scripts_for(platform):
 
 
 class WebViewClient:
-    def __init__(self, view, platform, on_loaded, on_error, *, prelude='', before_load=None):
+    def __init__(self, view, platform, on_loaded, on_error, *, prelude='', before_load=None, quiet=False):
         self.view, self.platform = view, platform
-        self.prelude = prelude
+        self.prelude = QUIET_START + '\n' + prelude if quiet else prelude
+        # Whether this page was opened only to list videos, and so must not play.
+        self.quiet = quiet
+        self._quiet_used = quiet
         self.before_load = before_load
         self.on_loaded, self.on_error = on_loaded, on_error
         self.generation = 0
@@ -260,6 +295,8 @@ class WebViewClient:
             if self.ready:
                 self._stop_abort_watch()
                 self.set_active(self.active)
+                if self._quiet_used:
+                    self._write_quiet(apply=True)
                 if not was_ready:
                     self.on_loaded()
                 self._retry_url = None
@@ -324,7 +361,8 @@ class WebViewClient:
             retry_generation = self.generation
             logger.warning('WebView load error: platform=%s; retrying result navigation once', self.platform)
             def retry():
-                if (self.alive and self.generation == retry_generation
+                # Back on the list (an inactive page), the video given up on stays given up.
+                if (self.alive and self.active and self.generation == retry_generation
                         and self._retry_url == url and not self.ready):
                     self.generation += 1
                     self.ready = False
@@ -333,7 +371,13 @@ class WebViewClient:
                     self._after_load_expected_url = expected_url
                     self._after_load_unexpected = unexpected
                     self.view.LoadURL(url)
-            wx.CallLater(1200, retry)
+            delay = RESULT_RETRY_MS
+            if self.platform == 'TikTok' and '/video/' in url:
+                delay = TIKTOK_VIDEO_RETRY_MS
+                if self.on_notice:
+                    self.on_notice(f'O TikTok recusou abrir o vídeo agora. Tentando de novo em '
+                                   f'{delay // 1000} segundos.')
+            wx.CallLater(delay, retry)
             return
         # Clear failed-navigation state before notifying callers, which can
         # synchronously start a recovery navigation with its own callback.
@@ -346,17 +390,27 @@ class WebViewClient:
         self._retry_expected_url = None
         self._retry_unexpected = None
         logger.warning('WebView load error: platform=%s target=%s', self.platform, target)
+        refused_video = self.platform == 'TikTok' and '/video/' in (self.target_url or '')
         if pending:
             pending['timer'].Stop()
             pending['callback']({'ok': False, 'error': 'Falha ao carregar a página. Tente recarregar.'})
             return
+        if refused_video:
+            self.on_error('O TikTok continua recusando abrir este vídeo. Isso costuma passar em um minuto; '
+                          'tente de novo depois ou abra outro.')
+            return
         self.on_error('A plataforma recusou carregar esta página. Tente outro resultado ou recarregue.')
 
-    def navigate(self, url, after_load=None, *, expected_url=None, on_unexpected=None):
+    def navigate(self, url, after_load=None, *, expected_url=None, on_unexpected=None, quiet=False):
         if not belongs_to_platform(url, self.platform):
             platform, url = parse_video_link(url)
             if platform != self.platform:
                 raise ValueError('Destino não pertence à rede selecionada.')
+        self.quiet = quiet
+        self._quiet_used = self._quiet_used or quiet
+        if self._quiet_used:
+            # The page being left is only ever silenced, never woken up, here.
+            self._write_quiet(apply=quiet)
         # Invalidate old callbacks immediately, before the native navigation event.
         self.generation += 1
         self.ready = False
@@ -376,15 +430,97 @@ class WebViewClient:
         self._stop_abort_watch()
         self.view.LoadURL(url)
 
+    def open_video(self, url, after_load=None):
+        """Open a TikTok video inside the page already loaded, loading its address only if that fails.
+
+        TikTok refuses a run of /video/ documents loaded in a row for tens of
+        seconds; its own router fetches only the video's data and is not refused.
+        """
+        current = self.view.GetCurrentURL() if self.alive else ''
+        if (self.platform != 'TikTok' or not self.alive or not self.ready or not self.active
+                or self.pending or not belongs_to_platform(current, 'TikTok')):
+            self.navigate(url, after_load)
+            return
+        generation = self.generation
+        self.target_url = url
+
+        def opened(result):
+            if not self.alive:
+                return
+            if self.generation != generation:
+                # A new document replaced the page meanwhile. When it is still this
+                # video's, the usual step after its load starts it.
+                if self.target_url == url and after_load and not self.after_load:
+                    self.after_load = after_load
+                return
+            if isinstance(result, dict) and result.get('ok') and result.get('opened'):
+                logger.info('Video opened inside the page: platform=%s', self.platform)
+                if after_load:
+                    after_load()
+                return
+            logger.info('Video not drawn inside the page; loading its address: platform=%s error=%s',
+                        self.platform, isinstance(result, dict) and bool(result.get('error')))
+            self.navigate(url, after_load)
+
+        self.execute('open_video', url, opened)
+
     def set_active(self, active):
         self.active = active
         if self.alive and self.ready:
             self.view.RunScriptAsync(f'window.__accessibleSetActive?.({json.dumps(active)});')
 
+    def _write_quiet(self, apply):
+        if not self.alive or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
+            return
+        value = int(self.quiet)
+        script = f"try {{ sessionStorage.setItem('accessible-reels-quiet', '{value}'); }} catch (_) {{}}"
+        if apply:
+            script += f" window.__accessibleSetQuiet?.({json.dumps(self.quiet)});"
+        self.view.RunScriptAsync(script)
+
+    def end_quiet(self):
+        """Let the page play again: the user asked for a video or went into the page."""
+        if self.quiet:
+            self.quiet = False
+            self._write_quiet(apply=True)
+
+    def read_position(self, callback):
+        """Read where the video is without entering the command queue.
+
+        A slider asks for this just by taking the focus; going through execute()
+        would make a shortcut pressed right after it wait or be refused.
+        The callback gets the page's answer, or None when there is none.
+        """
+        if not self.alive or not self.ready or not self.active \
+                or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
+            return False
+        generation = self.generation
+        def completed(value, error):
+            if self.alive and generation == self.generation:
+                callback(value if isinstance(value, dict) and not error else None)
+        webview_native.evaluate(self.view, 'window.__accessiblePosition?.() ?? null', completed)
+        return True
+
+    def read_own_profile(self, callback):
+        """Read the logged-in account's profile address from the page already open.
+
+        Outside the command queue, so a list can be asked for while another
+        command runs. The callback gets the address, or None when the page does
+        not tell it. False when there is no page to ask.
+        """
+        if not self.alive or not self.ready or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
+            return False
+        def completed(value, error):
+            if self.alive:
+                callback(value if isinstance(value, str) and not error
+                         and belongs_to_platform(value, self.platform) else None)
+        webview_native.evaluate(self.view, 'window.__accessibleOwnProfile?.() ?? null', completed)
+        return True
+
     def execute(self, action, argument, callback):
         if self.alive and not self.active and belongs_to_platform(self.view.GetCurrentURL(), self.platform):
             # The list of results is on screen; no video is open yet.
-            callback({'ok':False, 'error':'Nenhum vídeo aberto. Abra um da lista com Enter ou use Ctrl+Home para o feed.'})
+            callback({'ok':False, 'error':'Nenhum vídeo aberto. Abra um da lista com Enter ou abra a rede de novo para voltar ao feed.'})
             return
         if not self.alive or not self.active or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
             callback({'ok':False, 'error':'Abra a rede selecionada e aguarde a página carregar.'})
@@ -394,12 +530,14 @@ class WebViewClient:
             return
         if action not in ACTIONS:
             raise ValueError('Comando desconhecido')
+        if action in PLAYBACK_ACTIONS:
+            self.end_quiet()
         token = uuid.uuid4().hex
         generation = self.generation
         self.pending = {'token':token, 'callback':callback, 'clicks':set(), 'action':action}
         if action == 'post_comment' and isinstance(argument, dict) and isinstance(argument.get('text'), str):
             self.pending['approved_text'] = argument['text']
-        timeout_ms = 40000 if action == 'comments' else 20000
+        timeout_ms = ACTION_TIMEOUT_MS.get(action, 20000)
         self.pending['timer'] = wx.CallLater(timeout_ms, self._timeout, token)
         arguments = json.dumps([action, argument, token, self.platform.lower()], ensure_ascii=True)
         def completed(value, error):

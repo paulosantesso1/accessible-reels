@@ -60,7 +60,8 @@ def announce(platform_action, result, active='Kwai'):
     """Feed a page answer to the app and return what it announced."""
     frame = SimpleNamespace(platform_data={'Kwai': {}}, _active_name=active, _restore_fields=Mock(),
                             status=Mock(), dispatch=Mock(), _copy_link=Mock(),
-                            _cancel_library=Mock(), _platform_error=Mock(), publish_button=Mock())
+                            _cancel_library=Mock(), _platform_error=Mock(), publish_button=Mock(),
+                            _read_player_states=Mock())
     MainFrame._result(frame, 'Kwai', platform_action, None, result)
     return frame
 
@@ -88,7 +89,8 @@ def test_author_and_description_reach_the_app(page, page_action, app_action, ann
 
 def test_refresh_info_fills_author_description_and_link(page):
     frame = announce('refresh_info', command(page, 'refresh_info'))
-    assert frame.platform_data['Kwai'] == {
+    data = frame.platform_data['Kwai']
+    assert {field: data[field] for field in ('author', 'description', 'link')} == {
         'author': '@ana', 'description': 'Gato tocando piano',
         'link': 'https://www.kwai.com/@ana/video/123'}
     frame.status.assert_not_called()
@@ -386,6 +388,21 @@ def test_comments_open_the_drawer_and_reach_the_app(browser):
         page.close()
 
 
+def test_comments_carry_the_time_and_likes_when_the_list_has_them(browser):
+    page = open_comments_page(browser, 2, [
+        {'commentId': '11', 'userName': 'Bia', 'content': 'Amei', 'timestamp': 1797249600000, 'likedCount': 0},
+        {'commentId': '12', 'userName': 'Caio', 'content': 'Boa'},
+    ])
+    try:
+        comments = command(page, 'comments')['comments']
+        assert comments == [
+            {'id': '11', 'text': 'Bia: Amei', 'time': 1797249600000, 'likes': 0},
+            {'id': '12', 'text': 'Caio: Boa'},
+        ]
+    finally:
+        page.close()
+
+
 def test_comments_the_site_hides_point_to_the_app(browser):
     page = open_comments_page(browser, 506, [])
     try:
@@ -399,6 +416,7 @@ def test_comments_the_site_hides_point_to_the_app(browser):
 def test_video_without_comments_returns_an_empty_list(browser):
     page = open_comments_page(browser, 0, [])
     try:
-        assert command(page, 'comments') == {'ok': True, 'comments': []}
+        # The counter says zero, so the empty list is the video's own.
+        assert command(page, 'comments') == {'ok': True, 'comments': [], 'empty': 'none'}
     finally:
         page.close()

@@ -174,9 +174,9 @@
         }
     }
 
-    async function collectResults(argument) {
-        // Cada rolagem traz uns 10 vídeos a mais; "carregar mais" rola mais vezes.
-        const wantedScrolls = argument && argument.mode === 'more' ? 4 : 2;
+    async function collectResults() {
+        // Cada rolagem traz uns 10 vídeos a mais.
+        const wantedScrolls = 2;
         const deadline = Date.now() + 12000;
         const collected = new Map();
         let scrolls = 0, lastGrowth = 0;
@@ -206,7 +206,11 @@
             return list.map((comment, index) => ({
                 id: String(comment.commentId || `kwai-comment-${index + 1}`),
                 author: clean(decodeEntities(comment.userName)),
-                text: clean(decodeEntities(comment.content))
+                text: clean(decodeEntities(comment.content)),
+                // Date and likes, if the list carries them. The field names were not
+                // checked on the site, which returns an empty list today.
+                time: comment.timestamp ?? comment.createTime ?? comment.time ?? '',
+                likes: comment.likedCount ?? comment.likeCount ?? comment.likeCnt ?? ''
             }));
         }
         return [...slide.querySelectorAll('.content-comment .comment-list')].map((row, index) => ({
@@ -252,10 +256,17 @@
                 'hoje eles só aparecem no aplicativo do Kwai no celular.');
         }
         return {
-            comments: [...comments.values()].map((comment) => ({
-                id: comment.id,
-                text: comment.author ? `${comment.author}: ${comment.text}` : comment.text
-            }))
+            // The counter says zero: the empty list is the video's, not the page's.
+            ...(!comments.size && Number(itemOf(video).comment_count) === 0 ? {empty: 'none'} : {}),
+            comments: [...comments.values()].map((comment) => {
+                const row = {
+                    id: comment.id,
+                    text: comment.author ? `${comment.author}: ${comment.text}` : comment.text
+                };
+                if (comment.time !== undefined && comment.time !== '') row.time = comment.time;
+                if (comment.likes !== undefined && comment.likes !== '') row.likes = comment.likes;
+                return row;
+            })
         };
     }
 
@@ -373,7 +384,10 @@
             return { position: video.currentTime };
         }
         if (action === 'copy_link') { return { link: video ? details(video).link : location.href }; }
-        if (action === 'collect_search_results') return collectResults(argument);
+        if (action === 'collect_search_results') return collectResults();
+        if (action === 'search_step') {
+            return globalThis.__accessibleSearchStep({ ...argument, read: listedResults, advance: loadMoreResults });
+        }
         if (action === 'comments') {
             if (!video) throw new Error('Vídeo não encontrado.');
             return readComments(video);
@@ -386,6 +400,8 @@
         throw new Error('Esta ação não está disponível no Kwai.');
     }
 
+    // O Player lê a posição deste vídeo fora da fila de comandos.
+    globalThis.__accessibleActiveVideo = activeVideo;
     transport.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         execute(message.action, message.argument)
             .then((result) => sendResponse({ ok: true, ...result }))

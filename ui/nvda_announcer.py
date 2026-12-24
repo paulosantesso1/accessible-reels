@@ -8,6 +8,18 @@ from functools import lru_cache
 from pathlib import Path
 from ctypes import wintypes
 
+# Characters NVDA treats as nothing at all, plus the invisible ones pages use.
+_SILENT_CHARACTERS = " \t\n\r\0\xa0\u200b\u200c\u200d\u2060\ufeff"
+
+
+def has_speech(message: object) -> bool:
+    """Whether a message has anything to say.
+
+    NVDA answers a blank text with "em branco", which reads as if the app had
+    said something empty. Such a message is dropped before it reaches NVDA.
+    """
+    return message is not None and bool(str(message).strip(_SILENT_CHARACTERS))
+
 
 @lru_cache(maxsize=1)
 def _accessible_output_nvda() -> object | None:
@@ -24,6 +36,9 @@ def _accessible_output_nvda() -> object | None:
 
 def speak_with_accessible_output(message: str, interrupt: bool = True) -> bool:
     """Fala pelo NVDA via accessible-output2 quando ele estiver respondendo."""
+    if not has_speech(message):
+        # Nothing to say counts as said, so no fallback speaks it either.
+        return True
     output = _accessible_output_nvda()
     if output is None:
         return False
@@ -75,6 +90,8 @@ def _controller() -> object | None:
 
 def speak_with_nvda(message: str) -> bool:
     """Fala diretamente pelo NVDA; retorna falso para permitir fallback wx."""
+    if not has_speech(message):
+        return True
     controller = _controller()
     if controller is None:
         return False
@@ -88,6 +105,8 @@ def speak_with_nvda(message: str) -> bool:
 
 def raise_uia_notification(window: object, message: str) -> bool:
     """Emite uma notificação UI Automation, suportada pelo NVDA moderno."""
+    if not has_speech(message):
+        return True
     if os.name != "nt":
         return False
     provider = ctypes.c_void_p()

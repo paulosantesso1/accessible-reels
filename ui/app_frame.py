@@ -19,6 +19,12 @@ from app_logging import get_logger, log_directory
 from webview_runtime import backend_version
 from ui.webview_focus import EmbeddedFocusMixin
 from ui.download_controls import DownloadControlsMixin
+from ui.comment_sorting import (COMMENT_ORDERS, ORDER_ANNOUNCEMENTS, ORDER_UNAVAILABLE, comment_time_text,
+                                find_posted_comment, order_has_data, sort_comments)
+from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_result
+from ui.search_panel import SEARCH_HELP, SearchPanelMixin, merge_search_results, search_done_message
+from ui.start_menu import StartMenuMixin
+from ui.sounds import MenuSoundsMixin, play as play_sound
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
 from ui.video_link import parse_video_link
 from ui.shortcuts import (MEDIA_ACTIONS, SEEK_SECONDS, SHORTCUT_DEFINITIONS, accelerator_specs,
@@ -101,24 +107,9 @@ def instagram_fallback_queries(query):
 
 
 LIBRARY_NAMES = {'liked': 'curtidos', 'favorites': 'favoritos'}
-LIBRARY_FIRST_BATCH = 50
-LIBRARY_FIRST_WAIT = 25  # seconds to wait for the first batch before opening with what exists
+LIBRARY_FIRST_BATCH = 10  # the network's first page is enough to open the list
+LIBRARY_FIRST_WAIT = 6  # seconds to wait for the first batch before opening with what exists
 YOUTUBE_LIKED_URL = 'https://www.youtube.com/playlist?list=LL'
-
-
-def merge_search_results(current, additional):
-    """Append unseen normalized results without changing the current order."""
-    merged = []
-    seen = set()
-    for item in tuple(current or ()) + tuple(additional or ()):
-        url = getattr(item, 'url', None)
-        if not url or url in seen:
-            continue
-        seen.add(url)
-        merged.append(item)
-        if len(merged) >= 50:
-            break
-    return tuple(merged)
 
 
 def _copy_text_to_clipboard(text):
@@ -174,21 +165,6 @@ def _copy_text_to_clipboard(text):
         user32.CloseClipboard()
 
 
-def session_summary(opened_platforms):
-    """Describe the local session state without claiming a remote login succeeded."""
-    opened = set(opened_platforms)
-    return ' | '.join(
-        f'{name}: ' + ('aberto' if name in opened else 'não aberto')
-        for name in ('TikTok', 'Instagram', 'YouTube', 'Kwai')
-    )
-
-
-def video_details_text(author, description):
-    author = str(author or '').strip() or 'Não identificado'
-    description = str(description or '').strip() or 'Sem descrição disponível.'
-    return f'Autor: {author}\n\nDescrição:\n{description}'
-
-
 def comment_list_label(index, count, text):
     """Return a short, useful name for one item in the native comments list."""
     compact = ' '.join(str(text or '').split())
@@ -197,9 +173,28 @@ def comment_list_label(index, count, text):
     return f'Comentário {index} de {count}: {compact or "Sem texto disponível."}'
 
 
-def comment_details_text(index, count, text):
+def comments_loaded_message(count, empty=None):
+    """What a loaded comment list means. An empty one only says "no comments" when the page did."""
+    if count:
+        return f'{count} comentários carregados.'
+    if empty == 'none':
+        return 'Este vídeo ainda não tem comentários.'
+    return ('Nenhum comentário apareceu na página. Se o vídeo tiver comentários, '
+            'tente de novo ou confira pela página com F6.')
+
+
+def comment_details_text(index, count, text, time=None, likes=None):
     """Expose the full selected comment in its own read-only field."""
-    return f'Comentário {index} de {count}\n\n{str(text or "").strip() or "Sem texto disponível."}'
+    details = f'Comentário {index} de {count}\n\n{str(text or "").strip() or "Sem texto disponível."}'
+    # Only what the network showed: no line is better than a made-up value.
+    extras = []
+    when = comment_time_text(time)
+    if when:
+        extras.append(f'Publicado: {when}')
+    shown_likes = ' '.join(str(likes).split()) if likes is not None and not isinstance(likes, bool) else ''
+    if shown_likes:
+        extras.append(f'Curtidas: {shown_likes}')
+    return details + ('\n\n' + '\n'.join(extras) if extras else '')
 
 
 # wxPython exposes these event types without their binders.
@@ -234,7 +229,8 @@ def keyboard_help_text(shortcuts=None):
     lines.extend(f'{action_shortcut(item.action, shortcuts)} — {item.label}'
                  for item in SHORTCUT_DEFINITIONS)
     lines.extend(['F10 — Abrir a barra de menus',
-                  'Esc — Voltar ao player a partir de comentários ou pesquisa'])
+                  ('Esc — Voltar ao player a partir de comentários, pesquisa ou chat da live; '
+                   'num vídeo aberto de uma lista, voltar à lista; sem rede aberta, voltar ao menu inicial')])
     return '\n'.join(lines) + '\n'
 
 
@@ -277,7 +273,8 @@ class ReleaseNotesDialog(wx.Dialog):
         self.notes.SetFocus()
 
 
-class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
+class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, PlayerPanelMixin, SearchPanelMixin,
+                MenuSoundsMixin, wx.Frame):
     def __init__(self, *, auto_open=False):
         super().__init__(None, title='Accessible Reels', size=(1180, 850))
         os.environ['WEBVIEW2_USER_DATA_FOLDER'] = str(webview_profile_path())
@@ -316,18 +313,20 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.platform_field.SetName('Plataforma ativa')
         session_row.Add(self.platform_field, 0, wx.EXPAND | wx.BOTTOM, 3)
         layout.Add(session_row, 0, wx.EXPAND | wx.ALL, 8)
-        self.session_field = wx.StaticText(self.panel, label='')
-        self.session_field.SetName('Plataformas abertas nesta sessão')
-        layout.Add(self.session_field, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         self.status_field = wx.StaticText(self.panel, label='Pronto.')
         self.status_field.SetName('Status do aplicativo')
         layout.Add(self.status_field, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
         row = wx.BoxSizer(wx.HORIZONTAL)
+        side = wx.BoxSizer(wx.VERTICAL)
+        # Above the screens: the feed and the account's lists are tabs of one level.
+        side.Add(self._build_player_tabs(self.panel), 0, wx.EXPAND | wx.BOTTOM, 4)
         # Simplebook keeps secondary screens available without permanent tabs.
         self.activities = wx.Simplebook(self.panel, size=(350, -1))
         self.activities.SetMinSize((330, -1))
         self.activities.SetName('Painel atual: player, comentários, pesquisa ou chat da live')
-        row.Add(self.activities, 0, wx.EXPAND | wx.ALL, 5)
+        self.activities.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGED, self._sync_player_tabs)
+        side.Add(self.activities, 1, wx.EXPAND)
+        row.Add(side, 0, wx.EXPAND | wx.ALL, 5)
         self.content = wx.BoxSizer(wx.VERTICAL)
         self.hint = wx.StaticText(self.panel, label='Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai. A sessão salva será reutilizada quando disponível. F2 abre as Configurações.')
         self.content.Add(self.hint, 0, wx.ALL, 8)
@@ -337,21 +336,29 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         outer = wx.BoxSizer(wx.VERTICAL)
         outer.Add(self.panel, 1, wx.EXPAND)
         self.SetSizer(outer)
-        self._build_video_controls()
+        self._build_player()
         self._build_comments()
         self._build_search()
         self._build_live_chat()
+        self._build_start_menu()
+        self._build_hidden_page()
         self._configure_accelerators()
-        self.activities.SetSelection(0)
+        self.activities.SetSelection(self.start_menu_page)
+        self._sync_player_tabs()
         self.Bind(wx.EVT_HOTKEY, self._on_system_hotkey)
         self.Bind(wx.EVT_ACTIVATE, self._activation_changed)
         self.Bind(wx.EVT_ICONIZE, self._on_iconize)
         self.Bind(wx.EVT_CLOSE, self._closing)
         self.Bind(wx.EVT_CHAR_HOOK, self._plain_shortcuts)
+        self.Bind(wx.EVT_MENU_OPEN, self._sync_live_menu)
+        self._bind_menu_sounds()
         self.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE))
         self._refresh_session_controls()
-        self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai. F1 mostra os atalhos. F2 abre as Configurações.')
-        self.details_field.SetFocus()
+        # Nothing is spoken here: the focused list announces itself, and a status
+        # message would talk over it.
+        self.SetStatusText('Pronto.')
+        self.start_menu.SetFocus()
+        play_sound('abrir')
         
         from updater import can_self_update
         if can_self_update():
@@ -359,9 +366,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
 
         wx.CallLater(600, self._show_new_release_notes_if_needed)
 
-        # Adiciona verificação de update do motor de downloads (yt-dlp)
-        from video_download import check_for_ytdlp_updates
-        wx.CallLater(3000, lambda: check_for_ytdlp_updates(self))
+        # The download engine (yt-dlp) refreshes itself in the background, without a dialog.
+        from video_download import auto_update_ytdlp
+        wx.CallLater(3000, auto_update_ytdlp)
         
         wx.CallAfter(self.show_whats_new)
 
@@ -375,6 +382,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
 
     def _set_search_loading(self, loading):
         """Show a non-auditory progress indicator for network collection."""
+        self._search_loading = bool(loading)
         self.search_progress_label.Show(loading)
         self.search_progress.Show(loading)
         if loading:
@@ -397,7 +405,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         platform.AppendSeparator()
         self._append_menu_item(platform, 'Abrir link...', self.open_link, key('open_link'))
         self._append_menu_item(platform, 'Voltar aos resultados da pesquisa', self.return_to_results, key('return_results'))
-        self._append_menu_item(platform, 'Voltar ao feed', self.home, key('home'))
+        # No key of its own: the platform's own shortcut, pressed again, does this.
+        self._append_menu_item(platform, 'Voltar ao feed', self.home)
+        self._append_menu_item(platform, 'Voltar ao menu inicial', lambda event: self.back_to_start_menu(),
+                               key('back_to_start_menu'))
         platform.AppendSeparator()
         self._append_menu_item(platform, 'Meus vídeos curtidos (TikTok)', lambda event: self.open_library('liked'), key('open_liked'))
         self._append_menu_item(platform, 'Meus vídeos favoritos (TikTok)', lambda event: self.open_library('favorites'), key('open_favorites'))
@@ -416,17 +427,22 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             ('Ativar ou desativar rolagem automática', 'toggle_auto_scroll'),
         ]:
             self._append_menu_item(player, label, lambda event, a=action: self.dispatch(a), key(action))
+        # Called directly: it changes this window, not the page, so it is no page action.
+        # Also the way back to the controls when the interface is hidden.
+        self._append_menu_item(player, 'Ocultar ou mostrar a interface', lambda event: self.toggle_interface(),
+                               key('toggle_interface'))
         bar.Append(player, '&Player')
 
         actions = wx.Menu()
         for label, action in [
             ('Curtir ou descurtir', 'toggle_like'), ('Salvar ou remover dos salvos', 'toggle_favorite'),
             ('Copiar link', 'copy_link'), ('Não tenho interesse', 'not_interested'),
-            ('Comentários', 'open_comments'), ('Pesquisar vídeos', 'search'),
-            ('Ativar ou desativar leitura do chat da live', 'toggle_live_chat'),
-            ('Ler mensagens recentes do chat da live', 'read_live_chat'),
+            ('Comentários', 'open_comments'),
         ]:
             self._append_menu_item(actions, label, lambda event, a=action: self.dispatch(a), key(action))
+        self._set_up_live_menu(actions, [
+            self._append_menu_item(actions, label, lambda event, a=action: self.dispatch(a), key(action))
+            for action, label in LIVE_CHAT_ITEMS])
         bar.Append(actions, '&Ações')
 
         help_menu = wx.Menu()
@@ -510,7 +526,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if self.network.GetStringSelection() == name:
             if was_active:
                 self.platform_data[name]['is_list_mode'] = False
+                self.platform_data[name].pop('player_tab', None)
+                self._stop_unopened_library()
                 self.clients[name].navigate(PLATFORM_URLS[name])
+                self._reset_player_video(name)
                 self.status('Atualizando feed do ' + name + '...')
             else:
                 self.open_network()
@@ -526,79 +545,167 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.status('O Instagram não permite listar os vídeos curtidos ou salvos. '
                         'Use Ctrl+1 para o TikTok ou Ctrl+3 para o YouTube.')
             return
-        client = self.clients.get('TikTok')
-        if client and client.pending:
-            self.status('Aguarde o comando anterior.')
+        ready = self._show_library_screen('TikTok', kind, PLATFORM_URLS['TikTok'],
+                                          lambda: self.dispatch('own_profile', kind))
+        if ready is None:
             return
-        label = LIBRARY_NAMES[kind]
+        self._tab_news(f'Carregando seus vídeos {LIBRARY_NAMES[kind]} do TikTok...')
+        if not ready:
+            self._read_known_profile(kind)
+        elif not self.clients['TikTok'].read_own_profile(lambda url: self._own_profile_read(kind, url)):
+            self._own_profile_read(kind, None)
+
+    def _show_library_screen(self, name, kind, url, after_load=None):
+        """Put the empty list on screen at once, whatever the visible page is doing.
+
+        True when the platform's page was already open: it is kept, silent, and
+        the list comes from a hidden page. False when it had to be opened at
+        `url`. None when the platform could not be shown.
+        """
         self._cancel_library()
-        self.network.SetStringSelection('TikTok')
+        self._library_requested = time.monotonic()
+        if getattr(self, '_live_chat_open', False) is True:
+            self._close_live_chat(notify=False)
+        client = self.clients.get(name)
+        ready = client is not None and client.ready
+        self.network.SetStringSelection(name)
+        previous = self.platform_data.get(name, {}).get('player_tab')
+        if name in self.platform_data:
+            # Before anything is redrawn, or the tab being opened would jump back.
+            self.platform_data[name]['player_tab'] = kind
+        if ready:
+            self.open_network(quiet=True)
+        else:
+            self._open_library_page(name, url, after_load)
+        if self._active_name != name or name not in self.clients:
+            if name in self.platform_data:
+                self.platform_data[name]['player_tab'] = previous
+            return None
+        self.platform_data[name]['player_tab'] = kind
+        self._reset_library_state(name)
+        self._await_library(kind)
+        if ready:
+            # The video on screen stops, as in a search.
+            self.clients[name].set_active(False)
+        return ready
+
+    def _open_library_page(self, name, url, after_load):
         self.open_network(
-            url=PLATFORM_URLS['TikTok'],
-            after_load=lambda: self.dispatch('own_profile', kind)
-            if self._active_name == 'TikTok' and not self._closing_app else None,
+            url=url,
+            after_load=lambda: after_load()
+            if after_load and self._active_name == name and not self._closing_app else None,
+            quiet=True,
         )
-        if self._active_name != 'TikTok' or 'TikTok' not in self.clients:
+
+    def _own_profile_read(self, kind, profile_url):
+        """The open page told whose account it is, or the feed is loaded to ask there."""
+        if (self._closing_app or not self._list_on_screen('TikTok')
+                or self.platform_data['TikTok'].get('player_tab') != kind):
             return
-        self._reset_library_state('TikTok')
-        self.status(f'Procurando seus vídeos {label} no TikTok...')
+        if profile_url:
+            self.platform_data['TikTok']['own_profile_url'] = profile_url
+            self._start_library_worker('TikTok', kind, profile_url)
+        elif self.clients['TikTok'].pending:
+            # Leaving the page now would report that command as a failure.
+            wx.CallLater(300, self._own_profile_read, kind, None)
+        else:
+            self._open_library_page('TikTok', PLATFORM_URLS['TikTok'],
+                                    lambda: self.dispatch('own_profile', kind))
+            self._read_known_profile(kind)
+
+    def _read_known_profile(self, kind):
+        """Start with the profile found earlier in this session while the page loads.
+
+        The page still confirms it, and another account makes the reading start over.
+        """
+        known = self.platform_data['TikTok'].get('own_profile_url')
+        if known:
+            self.platform_data['TikTok']['library_guess'] = known
+            # The visible page stays active: it still has to answer whose account it is.
+            self._start_library_worker('TikTok', kind, known, silence=False)
 
     def _open_youtube_library(self, kind):
-        """Liked Shorts: the main page loads the playlist silently, a hidden page lists it."""
+        """Liked Shorts, listed by a hidden page while the visible one stays where it is."""
         if kind != 'liked':
             self.status('No YouTube Shorts só existe a lista de curtidos. Use Alt+Shift+L.')
             return
-        client = self.clients.get('YouTube')
-        if client and client.pending:
-            self.status('Aguarde o comando anterior.')
+        if self._show_library_screen('YouTube', kind, YOUTUBE_LIKED_URL) is None:
             return
-        self._cancel_library()
-        self.network.SetStringSelection('YouTube')
-        self.open_network(
-            url=YOUTUBE_LIKED_URL,
-            after_load=lambda: self._start_library_worker('YouTube', kind, YOUTUBE_LIKED_URL)
-            if self._active_name == 'YouTube' and not self._closing_app else None,
-        )
-        if self._active_name != 'YouTube' or 'YouTube' not in self.clients:
-            return
-        self._reset_library_state('YouTube')
-        self.status('Procurando os Shorts que você curtiu no YouTube...')
+        self._tab_news('Carregando os Shorts que você curtiu no YouTube...')
+        # The address is always the same, so nothing has to be read from the page first.
+        self._start_library_worker('YouTube', kind, YOUTUBE_LIKED_URL)
+
+    def _reopen_library(self, kind):
+        """Show again a list this session already has, where the person left it. True when shown.
+
+        The tab's list being read, or one read to its end and unchanged since,
+        comes back without loading; the shortcut still loads it anew.
+        """
+        name = self._active_name
+        data = self.platform_data.get(name, {})
+        client = self.clients.get(name)
+        current = data.get('library') == kind and data.get('results')
+        results = data.get('results') if current else data.get('library_lists', {}).get(kind)
+        if not results or client is None or not client.ready or client.pending:
+            return False
+        if getattr(self, '_live_chat_open', False) is True:
+            self._close_live_chat(notify=False)
+        if not current:
+            self._cancel_library()
+            self._set_search_loading(False)
+            data.update(library=kind, results=results,
+                        result_index=data.get('library_positions', {}).get(kind, 0))
+        for key in ('search_url', 'profile_list', 'library_unconfirmed'):
+            data.pop(key, None)
+        data.update(player_tab=kind, is_list_mode=False)
+        # The video on screen stops, as when the list is opened.
+        client.set_active(False)
+        self._restore_fields()
+        self._show_list_screen(kind)
+        hint = 'Seta para baixo entra na lista.' if self.player_tabs.HasFocus() else 'Enter abre um vídeo.'
+        self._tab_news(f'{len(results)} vídeos {LIBRARY_NAMES[kind]}. {hint}')
+        return True
 
     def _reset_library_state(self, name):
         data = self.platform_data[name]
         data['results'] = ()
         data['result_index'] = 0
         data['is_list_mode'] = False
-        for key in ('search_url', 'opening_profile', 'library'):
+        for key in ('search_url', 'profile_list', 'library', 'library_unconfirmed'):
             data.pop(key, None)
         self._restore_fields()
-        self.activities.SetSelection(2)
+        self._show_list_screen(data.get('player_tab'))
         self._set_search_loading(True)
 
-    def _start_library_worker(self, name, kind, profile_url):
+    def _start_library_worker(self, name, kind, profile_url, silence=True):
         """List the account's tab on a hidden page, so videos can be opened meanwhile."""
         from ui.background_library import BackgroundLibrary
-        client = self.clients[name]
-        # The page that was only used to find the list must be silent.
-        client.set_active(False)
+        if silence:
+            # The page that was only used to find the list must be silent.
+            self.clients[name].set_active(False)
         self._cancel_library()
+        logger.info('Library timing: platform=%s kind=%s profile_ready at=%.1fs', name, kind,
+                    self._library_since_request())
         try:
             worker = BackgroundLibrary(
                 self.panel, kind, profile_url,
                 lambda w, raw, done: self._library_update(w, name, kind, raw, done),
                 lambda w, message: self._library_error(w, name, kind, message),
-                platform=name,
+                platform=name, fast_until=LIBRARY_FIRST_BATCH,
             )
             self._library_worker = worker
+            before = wx.Window.FindFocus()
             worker.start()
+            wx.CallAfter(self._keep_focus, before)
         except Exception:
             logger.exception('Could not start the liked/saved list worker')
             self._library_worker = None
             self._set_search_loading(False)
             self.status('Não foi possível carregar a lista.')
-            return
-        self.status(f'Carregando seus vídeos {LIBRARY_NAMES[kind]}. A lista abre quando os primeiros '
-                    f'{LIBRARY_FIRST_BATCH} estiverem prontos.')
+
+    def _library_since_request(self):
+        requested = getattr(self, '_library_requested', None)
+        return time.monotonic() - requested if requested else 0.0
 
     def _cancel_library(self):
         worker = getattr(self, '_library_worker', None)
@@ -616,6 +723,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         results = normalize(raw, LIBRARY_LIMIT)
         label = LIBRARY_NAMES[kind]
         first = data.get('library') != kind
+        if first and self._give_up_unopened_list(name):
+            return
+        if first and data.get('library_guess'):
+            # Read from a profile remembered earlier: shown only once the page confirms the account.
+            data['library_unconfirmed'] = (worker, raw, finished)
+            self.SetStatusText(f'Carregando seus vídeos {label}: {len(raw)}...')
+            return
         waited = time.monotonic() - getattr(worker, 'created', time.monotonic())
         if (first and len(results) < LIBRARY_FIRST_BATCH and not finished
                 and not (results and waited >= LIBRARY_FIRST_WAIT)):
@@ -623,36 +737,55 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             return
         if finished:
             self._library_worker = None
+            # Read to its end: the tab shows it again as it is, until a like or save changes it.
+            data.setdefault('library_lists', {})[kind] = results
         data['library'] = kind
         grown = len(results) > len(data.get('results', ()))
         if first or grown:
             data['results'] = results
             if self._active_name == name:
                 self._show_library_results(results, first)
+        if first or finished:
+            logger.info('Library timing: platform=%s kind=%s %s results=%d at=%.1fs', name, kind,
+                        'list_shown' if first else 'list_complete', len(results), self._library_since_request())
         if first:
             data['result_index'] = 0
             self._set_search_loading(False)
             self.clients[name].set_active(False)
-            self.activities.SetSelection(2)
-            self.results_list.SetFocus()
+            self._show_list_screen(kind)
+            hint = self._take_focus_for_list()
+            if results:
+                play_sound('lista')
             if not results:
                 self.status(f'Nenhum vídeo {label[:-1]} encontrado. A lista pode estar vazia, '
                             'privada ou exigir login (F6).')
                 return
             undo = 'Alt+F remove dos favoritos' if kind == 'favorites' else 'Alt+L descurte'
             if finished:
-                self.status(f'{len(results)} vídeos {label}. Enter abre um vídeo; nele, {undo}. '
+                self.status(f'{len(results)} vídeos {label}. {hint}Enter abre um vídeo; nele, {undo}. '
                             'Ctrl+Shift+L baixa todos.')
             else:
-                self.status(f'{len(results)} vídeos {label} prontos; o restante continua carregando em '
-                            f'segundo plano. Enter abre um vídeo; nele, {undo}.')
+                self.status(f'{len(results)} primeiros vídeos {label}. O restante carrega sozinho. '
+                            f'{hint}Enter abre um vídeo; nele, {undo}.')
         elif finished:
             message = f'Lista completa: {len(results)} vídeos {label}. Ctrl+Shift+L baixa todos.'
             if len(results) >= LIBRARY_LIMIT:
                 message += f' A lista mostra no máximo {LIBRARY_LIMIT} vídeos.'
-            self.status(message)
+            self._list_news(name, message)
         elif grown:
             self.SetStatusText(f'Carregando seus vídeos {label}: {len(results)}...')
+
+    def _keep_focus(self, before):
+        """Creating the hidden page must not move the focus the person had.
+
+        Only a focus that went nowhere useful is brought back; one the person moved stays.
+        """
+        if self._closing_app or before is None or not before.IsShownOnScreen():
+            return
+        focused = wx.Window.FindFocus()
+        if focused is None or focused is self.panel:
+            logger.info('Library focus: taken back from=%s', focused.GetName() if focused else None)
+            before.SetFocus()
 
     def _show_library_results(self, results, replace):
         """Append new cards to the visible list without disturbing the user's position."""
@@ -674,28 +807,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         data = self.platform_data.get(name, {})
         self._set_search_loading(False)
         if data.get('library') == kind and data.get('results'):
-            self.status(f'Não foi possível carregar o restante da lista: {message} '
-                        f'{len(data["results"])} vídeos disponíveis.')
-        else:
+            self._list_news(name, f'Não foi possível carregar o restante da lista: {message} '
+                                  f'{len(data["results"])} vídeos disponíveis.')
+        elif self._list_on_screen(name):
             self._platform_error(name, message)
-
-    def _build_video_controls(self):
-        page = wx.Panel(self.activities)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(page, label='Player'), 0, wx.ALL, 8)
-        sizer.Add(wx.StaticText(page, label='Detalhes do vídeo'), 0, wx.LEFT | wx.TOP, 8)
-        self.details_field = wx.TextCtrl(page, style=wx.TE_READONLY | wx.TE_MULTILINE, size=(-1, 230))
-        self.details_field.SetName('Autor e descrição do vídeo atual, somente leitura')
-        self.details_field.Bind(wx.EVT_KEY_DOWN, self._keep_tab_in_app)
-        self.player_focus_target = self.details_field
-        sizer.Add(self.details_field, 0, wx.EXPAND | wx.ALL, 8)
-        hint = wx.StaticText(page, label='Use os atalhos para controlar a reprodução. F1 mostra todos; F6 entra na página; F10 navega pelos menus.')
-        hint.SetName('Dica de navegação')
-        hint.Wrap(300)
-        sizer.Add(hint, 0, wx.EXPAND | wx.ALL, 8)
-        sizer.AddStretchSpacer()
-        page.SetSizer(sizer)
-        self.activities.AddPage(page, 'Player')
 
     def toggle_auto_scroll(self, event=None):
         self.auto_scroll_enabled = not getattr(self, 'auto_scroll_enabled', False)
@@ -896,6 +1011,16 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         shortcuts = getattr(self, 'shortcuts', None)
         reply_key = action_shortcut('return_results', shortcuts)
         write_key = action_shortcut('write_comment', shortcuts)
+        # Before the list in the Tab order, and before the list's own label: a
+        # native control takes its name from the text created right before it.
+        sizer.Add(wx.StaticText(page, label='Ordenar comentários:'), 0, wx.LEFT | wx.TOP, 5)
+        self.comment_order_choice = wx.Choice(page, choices=[label for label, _key in COMMENT_ORDERS])
+        self.comment_order_choice.SetName('Ordenar comentários')
+        self.comment_order_choice.SetSelection(0)
+        self.comment_order_choice.Bind(wx.EVT_CHOICE, self._comment_order_changed)
+        self.comment_order_choice.Bind(wx.EVT_KEY_DOWN, self._keep_tab_in_app)
+        sizer.Add(self.comment_order_choice, 0, wx.EXPAND | wx.ALL, 5)
+        self._comment_order = COMMENT_ORDERS[0][1]
         sizer.Add(wx.StaticText(page, label=f'Comentários do vídeo atual ({reply_key} sobre um comentário responde a ele):'),
                   0, wx.ALL, 5)
         self.comments_list = wx.ListBox(page, style=wx.LB_SINGLE)
@@ -936,10 +1061,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         comments = data.get('comments', [])
         selected = self._selected_comment()
         selected_id = selected.get('id') if selected else None
-        self._comment_items = tuple(
-            comment if isinstance(comment, dict) else {'id': str(index), 'text': str(comment)}
-            for index, comment in enumerate(comments, start=1)
-        )
+        self._comment_items = tuple(sort_comments(
+            (comment if isinstance(comment, dict) else {'id': str(index), 'text': str(comment)}
+             for index, comment in enumerate(comments, start=1)),
+            getattr(self, '_comment_order', 'network'),
+        ))
         self.comments_list.Set([
             comment_list_label(index, len(self._comment_items), item.get('text', ''))
             for index, item in enumerate(self._comment_items, start=1)
@@ -950,15 +1076,27 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if target and not any(item.get('id') == target['id'] and item.get('text') == target['text']
                               for item in self._comment_items):
             self._set_reply_target(None)
-        focus_text = data.pop('focus_comment_text', None)
-        if focus_text and self._comment_items:
-            clean_posted = focus_text.strip().lower()
-            selected_index = next(
-                (i for i, item in enumerate(self._comment_items)
-                 if clean_posted in item.get('text', '').lower()),
-                0,
-            )
+        elif target:
+            # Reordering moved it: the field's name must tell its number of now.
+            position = next(index for index, item in enumerate(self._comment_items, start=1)
+                            if item.get('id') == target['id'] and item.get('text') == target['text'])
+            if position != target.get('index'):
+                self._set_reply_target({**target, 'index': position})
+        # Only the comments screen on view answers for a published comment: a list
+        # refreshed elsewhere must not move the focus to it.
+        focus_text = data.get('focus_comment_text')
+        if focus_text and self.activities.GetSelection() == 1:
+            data.pop('focus_comment_text', None)
         else:
+            focus_text = None
+        self._posted_comment_found = None
+        found = find_posted_comment(self._comment_items, focus_text) if focus_text else None
+        if focus_text and self._comment_items:
+            self._posted_comment_found = found is not None
+        if found is not None:
+            selected_index = found
+        else:
+            # Not found: the selection stays where it was, not on someone else's comment.
             selected_index = next(
                 (index for index, item in enumerate(self._comment_items) if item.get('id') == selected_id),
                 0,
@@ -968,6 +1106,22 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self._show_selected_comment()
         if focus_text and self._comment_items:
             self.comments_list.SetFocus()
+
+    def _comment_order_changed(self, event=None):
+        """Reorder the comments already loaded and say, once, what happened."""
+        index = self.comment_order_choice.GetSelection()
+        if not 0 <= index < len(COMMENT_ORDERS):
+            return
+        order = COMMENT_ORDERS[index][1]
+        self._comment_order = order
+        # The selected comment is kept by _render_comments, wherever it moved to.
+        self._render_comments()
+        if not self._comment_items:
+            self.status('Nenhum comentário carregado para ordenar.')
+        elif order_has_data(self._comment_items, order):
+            self.status(ORDER_ANNOUNCEMENTS[order])
+        else:
+            self.status(ORDER_UNAVAILABLE[order])
 
     def _selected_comment(self):
         index = self.comments_list.GetSelection()
@@ -988,7 +1142,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         index = self.comments_list.GetSelection() + 1
         count = len(self._comment_items)
         text = item.get('text', '')
-        self.comment_details_field.ChangeValue(comment_details_text(index, count, text))
+        self.comment_details_field.ChangeValue(
+            comment_details_text(index, count, text, item.get('time'), item.get('likes')))
         self.comment_details_field.SetName(f'Detalhes do comentário {index} de {count}, somente leitura')
 
     def _set_reply_target(self, target):
@@ -1073,7 +1228,10 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
     def _build_search(self):
         page = wx.Panel(self.activities)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(page, label='Pesquisar vídeos:'), 0, wx.ALL, 5)
+        # The tab whose videos this screen is listing; None while it is the search.
+        self._list_kind = self._list_platform = None
+        self.query_label = wx.StaticText(page, label='Pesquisar vídeos:')
+        sizer.Add(self.query_label, 0, wx.ALL, 5)
         self.query_field = wx.TextCtrl(page, style=wx.TE_PROCESS_ENTER)
         self.query_field.SetName('Termo da pesquisa')
         self.query_field.Bind(wx.EVT_TEXT_ENTER, self.search)
@@ -1093,7 +1251,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.results_list.Bind(wx.EVT_LISTBOX, self._result_selected)
         self.results_list.Bind(wx.EVT_KEY_DOWN, self._results_key_down)
         sizer.Add(self.results_list, 1, wx.EXPAND | wx.ALL, 5)
-        sizer.Add(wx.StaticText(page, label='Seta para baixo entra nos resultados. Use as setas para escolher e Enter para abrir. Ctrl+R volta à lista. Ctrl+Home volta ao feed.'), 0, wx.ALL, 5)
+        self.list_help = wx.StaticText(page, label=SEARCH_HELP)
+        sizer.Add(self.list_help, 0, wx.ALL, 5)
         self.load_more_button = wx.Button(page, label='Carregar mais resultados')
         self.load_more_button.SetName('Carregar mais resultados da pesquisa')
         self.load_more_button.Bind(wx.EVT_BUTTON, self.load_more_results)
@@ -1183,8 +1342,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if client and client.active:
             client.execute('toggle_live_chat', {'force_stop': True}, lambda res: None)
         if hasattr(self, 'activities') and self.activities.GetSelection() == 3:
-            self.activities.SetSelection(0)
-            self.details_field.SetFocus()
+            if self._show_player_page():
+                self.player_focus_target.SetFocus()
         if notify:
             self.status('Chat da live fechado e leitura desativada.')
 
@@ -1200,9 +1359,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
     def _invoke_shortcut(self, action):
         if action == 'show_help': self.show_keyboard_help(); return
         if action == 'toggle_page_controls': self.toggle_page_controls(); return
+        if action == 'toggle_interface': self.toggle_interface(); return
+        # Also with the interface hidden, where no Voltar is on screen.
+        if action == 'back_to_start_menu': self.back_to_start_menu(); return
         if action.startswith('select_'):
             self._open_platform({'select_tiktok': 'TikTok', 'select_instagram': 'Instagram', 'select_youtube': 'YouTube', 'select_kwai': 'Kwai'}[action]); return
-        if action == 'open_selected_platform': self.open_network(); return
         if action == 'open_link': self.open_link(); return
         if action == 'download_video': self.start_video_download(); return
         if action == 'download_audio': self.start_audio_download(); return
@@ -1210,8 +1371,52 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if action == 'open_liked': self.open_library('liked'); return
         if action == 'open_favorites': self.open_library('favorites'); return
         if action == 'return_results': self.return_to_results(); return
-        if action == 'home': self.home(); return
+        if action in ('focus_first', 'focus_last'): self.focus_interface_edge(action == 'focus_last'); return
         self.dispatch(MEDIA_ACTIONS.get(action, action))
+
+    def _feed_shortcut(self):
+        """The active platform's own key: pressed with it open, it reloads the feed."""
+        action = {'TikTok': 'select_tiktok', 'Instagram': 'select_instagram',
+                  'YouTube': 'select_youtube', 'Kwai': 'select_kwai'}.get(self._active_name, 'select_tiktok')
+        return action_shortcut(action, self.shortcuts)
+
+    def focus_interface_edge(self, last=False):
+        """Ctrl+Home and Ctrl+End as in a browser: the first or the last control of the screen.
+
+        Inside a text field they keep their usual meaning, start and end of the text.
+        """
+        focused = wx.Window.FindFocus()
+        if focused is not None and focused is self.current():
+            return
+        if isinstance(focused, wx.TextCtrl):
+            if last:
+                focused.SetInsertionPointEnd()
+            else:
+                focused.SetInsertionPoint(0)
+            focused.ShowPosition(focused.GetInsertionPoint())
+            return
+        page = self.activities.GetSelection()
+        if page == 0:
+            controls = self._player_controls()
+        elif page == 1:
+            controls = self._comment_focus_controls()
+        elif page == 2:
+            controls = self._search_controls()
+        elif page == 3:
+            controls = (self.live_chat_list, self.live_chat_details_field,
+                        getattr(self, 'close_live_chat_button', None))
+        elif page == self.start_menu_page:
+            # One control only: the edge is the first or the last item of the list.
+            count = self.start_menu.GetCount()
+            if count:
+                self.start_menu.SetSelection(count - 1 if last else 0)
+            self.start_menu.SetFocus()
+            return
+        else:
+            return
+        controls = [c for c in controls if c is not None and c.IsShown() and c.IsEnabled()]
+        if controls:
+            controls[-1 if last else 0].SetFocus()
 
     def _on_system_hotkey(self, event):
         action = next((name for name, identifier in self._system_hotkey_ids.items()
@@ -1223,6 +1428,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
     def _activation_changed(self, event):
         active = event.GetActive()
         self._sync_system_hotkeys(active)
+        self._actions_menu_activation(active)
         if active:
             self._restore_offscreen_position()
             # The embedded page can be suspended by the browser engine while
@@ -1258,7 +1464,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
 
     def _load_window_settings(self):
         from video_download import load_download_settings
-        self.avoid_real_minimize = load_download_settings().get('avoid_real_minimize', True)
+        settings = load_download_settings()
+        self.avoid_real_minimize = settings.get('avoid_real_minimize', True)
+        self.interface_hidden = settings.get('interface_hidden', False) is True
 
     def _replace_minimize_with_offscreen(self):
         if self._closing_app or not self.IsIconized():
@@ -1359,31 +1567,55 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.status(f'Não foi possível registrar a leitura das novidades: {error}')
 
     def _refresh_session_controls(self):
-        opened = self.views.keys()
         name = self.network.GetStringSelection()
-        self.platform_field.SetLabel(f'Plataforma ativa: {name}. Ctrl+1 abre TikTok; Ctrl+2 abre Instagram; Ctrl+3 abre YouTube; F10 menus.')
-        self.session_field.SetLabel(session_summary(opened))
+        self.platform_field.SetLabel(f'Plataforma ativa: {name}. Ctrl+1 abre TikTok; Ctrl+2 abre Instagram; Ctrl+3 abre YouTube; Ctrl+4 abre Kwai; F10 menus.')
+        self._refresh_start_menu()
 
     def _plain_shortcuts(self, event):
+        if self.activities.GetSelection() == getattr(self, 'hidden_page', -1):
+            # The hidden interface comes back only through its shortcut. Tab and
+            # Esc stay here, or the focus would land on the page or on a control;
+            # only a video opened from a list goes back to it with Esc.
+            if event.GetKeyCode() in (wx.WXK_TAB, wx.WXK_ESCAPE) and not event.AltDown() and not event.ControlDown():
+                if event.GetKeyCode() == wx.WXK_ESCAPE:
+                    self._leave_hidden_list_video()
+                return
+            event.Skip()
+            return
         if event.GetKeyCode() == wx.WXK_ESCAPE:
+            # With no platform open there is no feed or player to go back to:
+            # the start menu is the way out, or it would be lost for good.
+            if self.current() is None and self.activities.GetSelection() != self.start_menu_page:
+                if self.activities.GetSelection() == 2:
+                    self._set_search_loading(False)
+                play_sound('voltar')
+                self._show_start_menu()
+                return
             if self.activities.GetSelection() == 2:
                 self._set_search_loading(False)
+                play_sound('voltar')
                 self.home()
                 return
             elif self.activities.GetSelection() == 3:
+                play_sound('voltar')
                 self._close_live_chat(notify=True)
                 return
-            elif self.activities.GetSelection() != 0:
+            elif self.activities.GetSelection() not in (0, self.start_menu_page):
+                play_sound('voltar')
                 self.focus_controls()
                 return
         focused = wx.Window.FindFocus()
+        if (event.GetKeyCode() == wx.WXK_ESCAPE and not event.HasAnyModifiers()
+                and self._leave_list_video(focused) is True):
+            return
+        if self._player_key(event, focused) is True or self._search_key(event, focused) is True:
+            return
         if event.GetKeyCode() == wx.WXK_TAB and not event.ControlDown() and not event.AltDown():
             if self.activities.GetSelection() == 1:
                 self._cycle_comment_focus(focused, event.ShiftDown())
                 return
             elif self.activities.GetSelection() == 2:
-                controls = (self.query_field, self.results_list, getattr(self, 'load_more_button', None), getattr(self, 'feed_button', None))
-                controls = tuple(c for c in controls if c is not None)
+                controls = self._search_controls()
                 try:
                     index = controls.index(focused)
                 except ValueError:
@@ -1417,6 +1649,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if focused is getattr(self, 'results_list', None) and event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
             self.open_result()
             return
+        # Same guarantee the results list has: Enter reaches the menu even if the
+        # panel's own navigation would take the key first.
+        if focused is getattr(self, 'start_menu', None) and event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
+            self._activate_start_menu_item()
+            return
         if (event.HasAnyModifiers() or isinstance(focused, wx.TextCtrl) and focused.IsEditable()
                 or focused is self.current()):
             event.Skip()
@@ -1431,14 +1668,16 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self._cycle_comment_focus(event.GetEventObject(), event.ShiftDown())
             return
         controls = (
-            (self.details_field,),
+            (),  # the Player handles Tab itself, in _player_key
             (),
-            (self.query_field, self.results_list, self.load_more_button, getattr(self, 'feed_button', None)),
+            self._search_controls(),
             (self.live_chat_list, self.live_chat_details_field, getattr(self, 'close_live_chat_button', None)),
+            (getattr(self, 'start_menu', None),),
+            (),
         )[self.activities.GetSelection()]
         
-        # Filtra caso a aba ainda esteja sendo montada
-        controls = tuple(c for c in controls if c is not None)
+        # Filtra caso a aba ainda esteja sendo montada; controles ocultos saem da ordem.
+        controls = tuple(c for c in controls if c is not None and c.IsShown())
         
         source = event.GetEventObject()
         try:
@@ -1450,8 +1689,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         controls[(index + offset) % len(controls)].SetFocus()
 
     def _comment_focus_controls(self):
-        controls = (self.comments_list, self.comment_details_field, getattr(self, 'reply_button', None),
-                    getattr(self, 'comment_entry', None), getattr(self, 'publish_button', None))
+        controls = (getattr(self, 'comment_order_choice', None), self.comments_list, self.comment_details_field,
+                    getattr(self, 'reply_button', None), getattr(self, 'comment_entry', None),
+                    getattr(self, 'publish_button', None))
         return tuple(control for control in controls if control is not None)
 
     def _cycle_comment_focus(self, source, backwards=False):
@@ -1470,7 +1710,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
                 return
 
     def _query_key_down(self, event):
-        if event.GetKeyCode() == wx.WXK_DOWN and not event.HasAnyModifiers() and self._results:
+        if event.GetKeyCode() == wx.WXK_DOWN and not event.HasAnyModifiers() and self._results \
+                and self.results_list.IsShown():
             if self.results_list.GetSelection() == wx.NOT_FOUND:
                 self.results_list.SetSelection(0)
             self.platform_data[self._active_name]['result_index'] = self.results_list.GetSelection()
@@ -1485,20 +1726,26 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self._keep_tab_in_app(event)
 
     def _result_selected(self, event):
+        play_sound('navegar')
         index = self.results_list.GetSelection()
-        self.platform_data[self._active_name]['result_index'] = index
+        data = self.platform_data[self._active_name]
+        data['result_index'] = index
+        if data.get('library'):
+            # Kept per list, so a tab shown again opens where the person was.
+            data.setdefault('library_positions', {})[data['library']] = index
         if getattr(self, '_results', None) and 0 <= index < len(self._results):
             item = self._results[index]
             self.status(f"{item.author}: {item.description}")
 
-    def status(self, message):
+    def status(self, message, interrupt=True):
+        """Show and speak a message; without interrupt, after what the reader is saying."""
         if self._closing_app:
             return
         message = str(message)[:3000]
         self.SetStatusText(message)
         self.status_field.SetLabel(message[:240])
         self.status_field.Wrap(max(400, self.panel.GetClientSize().width - 20))
-        if not speak_with_accessible_output(message) and not speak_with_nvda(message):
+        if not speak_with_accessible_output(message, interrupt) and not speak_with_nvda(message):
             raise_uia_notification(self.status_field, message)
         self.panel.Layout()
 
@@ -1511,8 +1758,14 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
     def focus_controls(self, event=None):
         if getattr(self, '_live_chat_open', False):
             self._close_live_chat(notify=False)
-        self.activities.SetSelection(0)
-        super().focus_controls(event)
+        if self._show_player_page():
+            super().focus_controls(event)
+            return
+        # Hidden interface: F6 and the other ways back land on the empty page.
+        self._pending_page_focus = None
+        view = self.current()
+        if view is not None:
+            view.SetCanFocus(False)
 
     def select_network(self, event=None):
         name = self.network.GetStringSelection()
@@ -1536,12 +1789,20 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             view.Show(platform == name)
         self.hint.Show(self.current() is None)
         self._restore_fields()
+        if self.current() is not None:
+            self._leave_start_menu()
+            self._leave_other_platform_list()
         self._refresh_session_controls()
         self.panel.Layout()
         self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
-                    else f'{name} aberto. Use os controles ou F6 para entrar na página.')
+                    else f'{name} aberto. {self._player_hint("Use os controles ou F6 para entrar na página.")}')
 
-    def open_network(self, event=None, *, url=None, after_load=None):
+    def _player_hint(self, usual):
+        """What to do next with a platform open: with the interface hidden there
+        are no controls to use, so the way back to them is said instead."""
+        return self._hidden_interface_hint() if getattr(self, 'interface_hidden', False) else usual
+
+    def open_network(self, event=None, *, url=None, after_load=None, quiet=False):
         if self._closing_app:
             return
         name = self.network.GetStringSelection()
@@ -1563,11 +1824,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.clients[platform].set_active(platform == name)
             view.Hide()
         self.hint.Hide()
+        created = name not in self.views
         if name not in self.views:
             view = html2.WebView.New(backend=html2.WebViewBackendEdge)
             self.views[name] = view
             self.platform_data[name] = {}
-            client = WebViewClient(view, name, lambda n=name: self.loaded(n), lambda message, n=name: self._platform_error(n, message))
+            client = WebViewClient(view, name, lambda n=name: self.loaded(n), lambda message, n=name: self._platform_error(n, message),
+                                   quiet=quiet)
             client.on_live_chat = self._on_live_chat_incoming
             client.on_notice = lambda message, n=name: self.status(message) if n == self._active_name else None
             if url:
@@ -1587,20 +1850,74 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             client.initialize()
             self.content.Add(view, 1, wx.EXPAND)
         elif url:
-            self.clients[name].navigate(url, after_load)
+            self.clients[name].navigate(url, after_load, quiet=quiet)
+        if url or created:
+            self._reset_player_video(name)
         self.current().Show()
+        self._restore_fields()
+        self._leave_start_menu()
+        self._leave_other_platform_list()
+        self._refresh_session_controls()
+        self.panel.Layout()
+        if not quiet:
+            # Opened to list videos: the caller says what is being loaded instead.
+            self.status(f'{name} na janela do aplicativo. '
+                        f'{self._player_hint("Use os controles ou F6 para acessar a página.")}')
+
+    def _close_platforms(self):
+        """Close every platform page, leaving the app as before any was opened.
+
+        False while a download still reads from a page: closing it would cut
+        the download off.
+        """
+        transfer = getattr(self, '_browser_download', None)
+        if transfer is not None and not transfer.done:
+            self.status('Aguarde o download terminar.')
+            return False
+        if getattr(self, '_live_chat_open', False):
+            self._close_live_chat(notify=False)
+        self._cancel_library()
+        self._set_search_loading(False)
+        context = self.platform_data.get('TikTok', {}).pop('follow_verification', None)
+        if context and context.get('worker'):
+            context['worker'].close()
+        self.auto_scroll_enabled = False
+        self._pending_page_focus = None
+        for name, view in tuple(self.views.items()):
+            # A command still running is dropped with its page: no answer comes back.
+            self.clients.pop(name).close()
+            self.content.Detach(view)
+            view.Destroy()
+        self.views.clear()
+        self.platform_data.clear()
+        self.hint.Show()
         self._restore_fields()
         self._refresh_session_controls()
         self.panel.Layout()
-        self.status(f'{name} na janela do aplicativo. Use os controles ou F6 para acessar a página.')
+        return True
 
     def open_link(self, event=None):
         with wx.TextEntryDialog(self, 'Cole a URL de um vídeo do TikTok, Reel do Instagram ou Short do YouTube:',
                                 'Abrir link a partir de uma URL') as dialog:
             dialog.FindWindow(wx.ID_OK).SetLabel('Abrir vídeo')
+            dialog.Bind(wx.EVT_BUTTON, self._confirm_video_link, id=wx.ID_OK)
             if dialog.ShowModal() != wx.ID_OK:
                 return
             self.open_video_link(dialog.GetValue())
+
+    def _confirm_video_link(self, event):
+        # Checked while the dialog is still open: closed, the focus returning
+        # to the window would cut the error off, and the text would be lost.
+        dialog = event.GetEventObject().GetTopLevelParent()
+        # GetValue() keeps the text the dialog had when it opened until OK finishes:
+        # read here, every link was empty and "invalid". This copies the field first.
+        dialog.TransferDataFromWindow()
+        try:
+            parse_video_link(dialog.GetValue())
+        except VideoControlError as error:
+            self.status(str(error))
+            return
+        event.Skip()
 
     def open_video_link(self, value):
         try:
@@ -1611,6 +1928,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if any(client.pending for client in self.clients.values()):
             self.status('Aguarde o comando anterior.')
             return
+        self._stop_unopened_library()
         if getattr(self, '_live_chat_open', False):
             self._close_live_chat(notify=False)
         self.network.SetStringSelection(name)
@@ -1622,12 +1940,14 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
 
     def _restore_fields(self):
         data = self.platform_data.get(self._active_name, {})
-        self.details_field.ChangeValue(video_details_text(data.get('author'), data.get('description')))
+        self._render_player()
         self._render_comments()
         results = data.get('results', ())
         if results != self._results:
             self._results = results
             self.results_list.Set([item.label for item in self._results])
+        self._name_results(data.get('library') or ('profile' if data.get('profile_list') else
+                                                   None if results else data.get('player_tab')))
         if self._results:
             self.results_list.SetSelection(max(0, min(data.get('result_index', 0), len(self._results) - 1)))
         load_more = getattr(self, 'load_more_button', None)
@@ -1637,8 +1957,15 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
     def _platform_error(self, platform, message):
         logger.warning('Platform error: platform=%s message=%s', platform, message)
         data = self.platform_data.get(platform, {})
-        data.pop('opening_profile', None)
+        # A refresh that failed must not leave a published comment to be announced
+        # later, nor to pull the focus into a list drawn for another command.
+        data.pop('comment_posted', None)
+        data.pop('focus_comment_text', None)
+        if not data.get('results'):
+            # A profile that never listed anything is not the list on screen.
+            data.pop('profile_list', None)
         self._set_search_loading(False)
+        self._player_load_failed(platform)
         if platform == self._active_name:
             self.status(message)
 
@@ -1649,7 +1976,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             return
         if self._pending_page_focus is self.current():
             wx.CallAfter(self._enter_page, self.current())
-        else:
+        elif not (self.clients[platform].after_load and (
+                getattr(self, '_search_loading', False) is True
+                or self.platform_data.get(platform, {}).get('is_list_mode') is True)):
+            # A search has just said it is running, and will say when it is done. A video
+            # opened from a list or a search was announced, and its playback will be too.
             self.status(f'{platform} carregado. F6 alterna entre a página e os controles.')
         # The page bridge is ready at this point. Refreshing here, rather than
         # waiting for F5, populates details on the first video that is opened.
@@ -1658,16 +1989,26 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if not self.clients[platform].after_load:
             self.dispatch('refresh_info')
 
-    def home(self, event=None):
+    def _tab_news(self, message):
+        """Said after the name of the tab just reached, not over it."""
+        self.status(message, interrupt=not self.player_tabs.HasFocus())
+
+    def home(self, event=None, keep_focus=False):
+        """Back to the feed; from the tabs, the focus stays on them."""
         if not self.current():
             self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
         else:
             if getattr(self, '_live_chat_open', False):
                 self._close_live_chat(notify=False)
             self.platform_data[self._active_name]['is_list_mode'] = False
+            self.platform_data[self._active_name].pop('player_tab', None)
+            self._stop_unopened_library()
             self.clients[self._active_name].set_active(True)
             self.clients[self._active_name].navigate(PLATFORM_URLS[self._active_name])
-            self.activities.SetSelection(0)
+            self._reset_player_video(self._active_name)
+            if keep_focus and self._show_player_page():
+                self._tab_news('Voltando ao feed do ' + self._active_name + '...')
+                return
             self.focus_controls()
             self.status('Voltando ao feed do ' + self._active_name + '...')
 
@@ -1677,21 +2018,26 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self._reply_to_selected()
             return
         if not self.platform_data.get(self._active_name, {}).get('results'):
-            self.activities.SetSelection(2)
-            self.query_field.SetFocus()
+            self._focus_query()
             self.status('Faça uma pesquisa para carregar a lista de resultados.')
             return
         client = self.clients[self._active_name]
         if client.pending:
-            self.status('Aguarde o comando anterior ou use Ctrl+Home para voltar ao feed.')
+            self.status(f'Aguarde o comando anterior ou use {self._feed_shortcut()} para voltar ao feed.')
             return
         client.set_active(False)
         self._pending_page_focus = None
         self.current().SetCanFocus(False)
+        data = self.platform_data[self._active_name]
+        kind = data.get('library')
+        if kind:
+            data['player_tab'] = kind
         self._restore_fields()
-        self.activities.SetSelection(2)
+        self._show_list_screen(kind)
         self.results_list.SetFocus()
-        self.status(f'{len(self._results)} resultados. Enter abre; Ctrl+Home volta ao feed.')
+        items = (f'vídeos {LIBRARY_NAMES[kind]}' if kind in LIBRARY_NAMES
+                 else 'vídeos do perfil' if data.get('profile_list') else 'resultados')
+        self.status(f'{len(self._results)} {items}. Enter abre; {self._feed_shortcut()} volta ao feed.')
 
     def reload(self, event=None):
         if self.current():
@@ -1794,8 +2140,11 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
                     self._download_folder = load_download_folder()
                     self.shortcuts, self.global_shortcuts = load_shortcut_settings()
                     self._load_window_settings()
+                    self._apply_interface_setting()
                     self._configure_accelerators()
                     self._build_menu_bar()
+                    # The Player's buttons carry their shortcuts in their names.
+                    self._render_player()
             finally:
                 dlg.Destroy()
                 self._sync_system_hotkeys(self.IsActive())
@@ -1804,8 +2153,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.status('Aguarde a verificação do estado de seguimento terminar.')
             return
         if action == 'search':
-            self.activities.SetSelection(2)
-            self.query_field.SetFocus()
+            play_sound('pesquisar')
+            if getattr(self, '_list_kind', None) and self.activities.GetSelection() == 2:
+                self._stop_unopened_library()
+            # A new search starts from an empty field; the last one stays in the list.
+            self.query_field.ChangeValue('')
+            self._focus_query()
             return
         if action == 'write_comment':
             self.write_comment()
@@ -1840,20 +2193,25 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             if not profile_url:
                 self.status('Perfil não encontrado para o vídeo atual.')
                 return
-            self.platform_data[name]['results'] = ()
-            self.platform_data[name]['result_index'] = 0
-            self.platform_data[name].pop('search_url', None)
-            # A profile grid is ordered by the network itself: pinned posts
-            # first, then newest to oldest.  Open that sequence as a list.
-            self.platform_data[name]['opening_profile'] = True
-            self.platform_data[name]['is_list_mode'] = False
+            data = self.platform_data[name]
+            for key in ('library', 'player_tab'):
+                data.pop(key, None)
+            self._cancel_library()
+            # The profile's grid is read like a search, on a hidden page, and opens as
+            # a list in the network's own order: pinned posts first, then newest to
+            # oldest. Nothing plays until the person picks a video from it.
+            data.update(results=(), result_index=0, search_url=profile_url, profile_list=True,
+                        is_list_mode=False, instagram_search_fallbacks=[])
             self._restore_fields()
-            client.set_active(True)
-            client.navigate(profile_url, lambda: self.dispatch('collect_search_results', 'profile') if name == self._active_name else None)
-            self.status(f'Carregando perfil no {name}...')
+            client.set_active(False)
+            self._show_list_screen()
+            self.results_list.SetFocus()
+            if not self._start_search_worker(name, profile_url):
+                self._search_on_page(name, profile_url)
             self._set_search_loading(True)
+            self.status(f'Carregando os vídeos do perfil no {name}. A lista abre quando eles chegarem.')
             return
-            
+
         is_list_mode = self.platform_data.get(name, {}).get('is_list_mode', False)
         if (not is_list_mode and not client.active and self._results
                 and action in ('next_video', 'previous_video')):
@@ -1944,6 +2302,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             'author': result.get('author') or 'este autor',
             'read_for_feed_click': action == 'toggle_follow' and result.get('needs_follow_state'),
             'status_only': action == 'read_follow_status',
+            # The answer is about this video's author, and only names its menu item.
+            'link': data.get('link'),
+            'profile_url': profile_url,
         }
         data['follow_verification'] = context
 
@@ -1973,6 +2334,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             worker.close()
         author = context['author']
         state = result.get('state')
+        data = self.platform_data['TikTok']
+        same_video = bool(context.get('link')) and context.get('link') == data.get('link')
+        logger.info('TikTok follow check: expected=%s profile=%s', context.get('expected_state'),
+                    state if result.get('ok') is True else None)
+        if result.get('ok') is True and isinstance(state, bool) and same_video:
+            # Confirmed by the author's profile: the Ações menu says what choosing it will do.
+            data['following'] = state
         if context.get('status_only'):
             if result.get('ok') is True and isinstance(state, bool):
                 message = f'Você segue {author}.' if state else f'Você não segue {author}.'
@@ -1987,11 +2355,20 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
                 message = result.get('error') or 'Não foi possível confirmar o estado de seguimento.'
             else:
                 client = self.clients.get('TikTok')
-                if client and not client.pending:
-                    client.execute('toggle_follow', {'known_follow_state': state},
-                                   lambda response: self._result('TikTok', 'toggle_follow', None, response))
+                if not same_video:
+                    # The state read belongs to the author chosen; another video is on screen now.
+                    message = 'O vídeo mudou. Escolha Seguir de novo no vídeo atual.'
+                elif client and not client.pending:
+                    def clicked(response):
+                        # The wait was already announced when the choice was made.
+                        if isinstance(response, dict):
+                            response = {**response, 'follow_continued': True}
+                        self._result('TikTok', 'toggle_follow', None, response)
+                    client.execute('toggle_follow', {'known_follow_state': state,
+                                                     'profile_url': context.get('profile_url')}, clicked)
                     return
-                message = 'O vídeo ainda está carregando. Tente novamente em alguns instantes.'
+                else:
+                    message = 'O vídeo ainda está carregando. Tente novamente em alguns instantes.'
             self.platform_data['TikTok']['last_follow_message'] = message
             if not self._closing_app:
                 self.status(message)
@@ -2037,16 +2414,41 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if result.get('ok') is not True:
             logger.warning('Command failed: platform=%s action=%s message=%s details=%s',
                            name, action, result.get('error'), result.get('details'))
+            if action == 'own_profile' and self.platform_data.get(name, {}).pop('library_guess', None):
+                # No account to confirm the remembered profile: its list must not open.
+                self.platform_data[name].pop('library_unconfirmed', None)
+                self._cancel_library()
             self._platform_error(name, result.get('error') or 'A rede não confirmou o comando.')
             return
         logger.info('Command completed: platform=%s action=%s', name, action)
         data = self.platform_data[name]
+        if action in ('toggle_like', 'toggle_favorite'):
+            data.pop('library_lists', None)
         for field in ('author', 'description', 'link', 'comments', 'profile_url'):
             if field in result:
                 data[field] = result[field]
+        apply_player_result(data, action, result)
+        if 'author' in result or 'description' in result:
+            # The video is on screen now: ask what its buttons should say.
+            self._read_player_states(name=name)
         active = name == self._active_name
         if name == 'TikTok' and action == 'own_profile':
+            guess = data.pop('library_guess', None)
             if argument in LIBRARY_NAMES and result.get('profile_url'):
+                data['own_profile_url'] = result['profile_url']
+                if guess == result['profile_url']:
+                    # The remembered profile was right and is already being read.
+                    self.clients['TikTok'].set_active(False)
+                    unconfirmed = data.pop('library_unconfirmed', None)
+                    if unconfirmed:
+                        worker, raw, finished = unconfirmed
+                        self._library_update(worker, 'TikTok', argument, raw, finished)
+                    return
+                if guess:
+                    logger.info('Library: the remembered profile changed; reading again')
+                    # Nothing of the other account may stay on screen to be opened.
+                    data.pop('library_lists', None)
+                    self._reset_library_state('TikTok')
                 self._start_library_worker('TikTok', argument, result['profile_url'])
             else:
                 self._set_search_loading(False)
@@ -2065,21 +2467,25 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             else:
                 normalize = normalize_reel_results
             normalized = normalize(result['results'])
-            if isinstance(argument, dict) and argument.get('mode') == 'more':
-                data['results'] = merge_search_results(data.get('results'), normalized)
-            else:
-                data['results'] = normalized
-                data['result_index'] = 0
+            data['results'] = normalized
+            data['result_index'] = 0
         if active:
             self._restore_fields()
         if name == 'TikTok' and action == 'read_follow_status':
             if self._start_tiktok_follow_verification(action, result):
                 self.status('Um momento, consultando se você segue.')
                 return
+        if name == 'TikTok' and action == 'toggle_follow' and result.get('follow_click_sent'):
+            # Clicked but not yet confirmed: the menu goes back to naming both choices.
+            data.pop('following', None)
+            # Only whether TikTok answered the click: nothing about the account.
+            logger.info('TikTok follow answer seen: %s follow_status=%s', result.get('follow_commit') is True,
+                        result.get('follow_status') if isinstance(result.get('follow_status'), int) else None)
         if (name == 'TikTok' and action == 'toggle_follow'
                 and self._start_tiktok_follow_verification(action, result)):
-            self.status('Um momento, alterando o seguimento de ' +
-                        data.get('author', 'este autor') + '.')
+            if not result.get('follow_continued'):
+                self.status('Um momento, alterando o seguimento de ' +
+                            data.get('author', 'este autor') + '.')
             return
         message = 'Comando concluído.'
         if action in SEEK_SECONDS:
@@ -2087,6 +2493,8 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             message = f'Posição: {position // 60} minutos e {position % 60} segundos.'
         if action in ('next_video', 'previous_video', 'refresh_info'):
             message = None
+            if action == 'refresh_info' and name == 'TikTok' and active:
+                message = self._live_chat_hint() or None
         elif action == 'read_author':
             message = 'Autor: ' + data.get('author', 'Não encontrado')
         elif action == 'read_follow_status':
@@ -2101,6 +2509,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             return
         elif action in ('toggle_playback', 'play'):
             message = 'Vídeo pausado.' if result.get('paused') else 'Reproduzindo vídeo.'
+            if action == 'play' and name == 'TikTok' and active:
+                # A link to a live starts by playing it, with no details read.
+                message = f'{message} {self._live_chat_hint()}'.strip()
             # A list item opens in a fresh document.  Playback confirms that
             # its player exists; only then can the page return the matching
             # author, description and profile URL.
@@ -2140,59 +2551,74 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             data['focus_comment_text'] = posted_text
             message = f"{data['comment_posted']} Atualizando a lista de comentários."
             wx.CallAfter(self.dispatch, 'open_comments')
+        elif action == 'open_comments' and active and data.get('comment_posted') and self.activities.GetSelection() != 1:
+            # The person left the comments while the list was refreshed: no screen change.
+            data.pop('comment_posted', None)
+            data.pop('focus_comment_text', None)
+            self.SetStatusText('Lista de comentários atualizada.')
+            return
+        elif (action == 'open_comments' and active and not data.get('comments') and not focus_entry
+              and not data.get('comment_posted')):
+            # Nothing to read: the comments screen would only hold an empty list, so
+            # the person stays in the player. Alt+V still opens it to write the first one.
+            message = comments_loaded_message(0, result.get('empty'))
+            if result.get('empty') == 'none':
+                message += f" {action_shortcut('write_comment', self.shortcuts)} escreve o primeiro."
+            data.pop('focus_comment_text', None)
+            if self.activities.GetSelection() == 1 and self._show_player_page():
+                # Back where the person was in the player, without the player's own
+                # announcement covering why the list is empty.
+                target = getattr(self, 'player_focus_target', None)
+                if target is not None:
+                    target.SetFocus()
         elif action == 'open_comments' and active:
             self.activities.SetSelection(1)
             self.current().SetCanFocus(False)
-            message = f"{len(data.get('comments', []))} comentários carregados."
-            focus_text = data.pop('focus_comment_text', None)
+            message = comments_loaded_message(len(data.get('comments', [])), result.get('empty'))
+            # An order chosen earlier still applies: say so, or say it could not.
+            order = getattr(self, '_comment_order', 'network')
+            if order in ORDER_UNAVAILABLE and getattr(self, '_comment_items', None):
+                message += ' ' + (ORDER_ANNOUNCEMENTS[order] if order_has_data(self._comment_items, order)
+                                  else ORDER_UNAVAILABLE[order])
+            posted = data.pop('comment_posted', None)
             if focus_entry:
                 self.comment_entry.SetFocus()
                 message += ' Escreva o comentário e pressione Enter para publicar.'
-            else:
-                if focus_text and getattr(self, '_comment_items', None):
-                    clean_posted = focus_text.strip().lower()
-                    target_idx = next(
-                        (i for i, item in enumerate(self._comment_items)
-                         if clean_posted in item.get('text', '').lower()),
-                        0,
-                    )
-                    self.comments_list.SetSelection(target_idx)
-                    self._show_selected_comment()
+            elif not (posted and not getattr(self, '_comment_items', None)):
+                # The published comment, when listed, was selected as the list was drawn.
+                # An empty list after publishing leaves the person in the field they wrote in.
                 self.comments_list.SetFocus()
-            posted = data.pop('comment_posted', None)
             if posted:
-                message = f'{posted} {message}'
+                # "Publicado" was already said when the network confirmed it; now only
+                # what the refreshed list shows, after the item the focus reached.
+                if getattr(self, '_posted_comment_found', None) is True:
+                    note = 'Seu comentário está selecionado.'
+                else:
+                    note = 'Seu comentário ainda não aparece na lista; a rede pode levar alguns instantes.'
+                self.status(f'{note} {message}', interrupt=False)
+                message = None
         elif action == 'close_comments' and active:
             self.focus_controls()
             return
         elif action == 'collect_search_results' and active:
-            opening_profile = data.pop('opening_profile', False)
-            if opening_profile and self._results:
-                # The first profile card is the pinned video when one exists;
-                # otherwise it is the most recent post.  List navigation then
-                # advances through the remaining cards in visual order.
-                data['result_index'] = 0
-                data['is_list_mode'] = True
+            profile = data.get('profile_list', False)
+            if profile and not self._results:
+                # The page stays active: F6 reaches a login the profile may ask for.
                 self._set_search_loading(False)
-                self.results_list.SetSelection(0)
-                self.open_result()
-                return
-            if opening_profile:
-                data['is_list_mode'] = False
-                self._set_search_loading(False)
-                self.query_field.SetFocus()
+                self._focus_query()
                 message = 'Nenhum vídeo foi encontrado neste perfil. Verifique se a plataforma pede login (F6).'
             elif name == 'Instagram' and not self._results and self._try_instagram_search_fallback(data):
                 return
             else:
                 self._set_search_loading(False)
                 self.clients[name].set_active(False)
-                self.activities.SetSelection(2)
+                self._show_list_screen()
                 if self._results:
                     self.results_list.SetFocus()
-                    message = f'Carregamento concluído. {len(self._results)} vídeos na lista. Selecione um e pressione Enter para abrir.'
+                    play_sound('lista')
+                    message = search_done_message(len(self._results), profile=profile)
                 else:
-                    self.query_field.SetFocus()
+                    self._focus_query()
                     message = 'Nenhum vídeo encontrado. Verifique sua pesquisa ou se a plataforma pede login (F6).'
         elif action == 'diagnostics':
             message = result.get('message', 'Página incorporada conectada.')
@@ -2325,7 +2751,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if self.clients[name].pending:
             self.status('Aguarde o comando anterior.')
             return
-        self.platform_data[name].pop('opening_profile', None)
+        for key in ('profile_list', 'library', 'player_tab'):
+            self.platform_data[name].pop(key, None)
+        self._cancel_library()
         if name == 'TikTok':
             url = search_url(query)
         elif name == 'YouTube':
@@ -2344,36 +2772,13 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             list(instagram_fallback_queries(query)) if name == 'Instagram' else []
         )
         self._restore_fields()
-        self.clients[name].set_active(True)
-        self.clients[name].navigate(url, lambda: self.dispatch('collect_search_results') if name == self._active_name else None)
-        self.status('Carregando pesquisa no ' + name + '...')
+        self.platform_data[name]['is_list_mode'] = False
+        # The video on screen stops: the results come from a page of their own.
+        self.clients[name].set_active(False)
+        if not self._start_search_worker(name, url):
+            self._search_on_page(name, url)
         self._set_search_loading(True)
-
-    def load_more_results(self, event=None):
-        """Return to the saved query and append its next visible result batch."""
-        name = self._active_name
-        data = self.platform_data.get(name, {})
-        url = data.get('search_url')
-        client = self.clients.get(name)
-        if not url or not client:
-            self.status('Faça uma pesquisa antes de carregar mais resultados.')
-            return
-        if client.pending:
-            self.status('Aguarde o comando anterior.')
-            return
-        if len(data.get('results', ())) >= 50:
-            self.status('A lista já contém o máximo de 50 resultados.')
-            return
-        data['is_list_mode'] = False
-        client.set_active(True)
-        client.navigate(
-            url,
-            lambda: self.dispatch('collect_search_results', {'mode': 'more'})
-            if name == self._active_name else None,
-        )
-        self.activities.SetSelection(2)
-        self._set_search_loading(True)
-        self.status('Carregando mais resultados...')
+        self.status(f'Pesquisando {query} no {name}. A lista abre quando os resultados chegarem.')
 
     def _try_instagram_search_fallback(self, data):
         fallbacks = data.get('instagram_search_fallbacks', [])
@@ -2388,6 +2793,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.clients['Instagram'].navigate(
             url, lambda: self.dispatch('collect_search_results')
             if self._active_name == 'Instagram' else None,
+            quiet=True,
         )
         self.status(f'Não houve resultado para a frase inteira. Tentando no Instagram: {query}.')
         return True
@@ -2395,7 +2801,12 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
     def open_result(self, event=None):
         index = self.results_list.GetSelection()
         if not 0 <= index < len(self._results):
-            self.status('Selecione um resultado da pesquisa.')
+            if getattr(self, '_search_loading', False) is True:
+                self.status('A lista ainda está carregando.')
+            elif getattr(self, '_list_kind', None) is None:
+                self.status('Selecione um resultado da pesquisa.')
+            else:
+                self.status('A lista está vazia.')
             return
         if self.clients[self._active_name].pending:
             self.status('Aguarde o comando anterior.')
@@ -2407,11 +2818,14 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self.platform_data[name]['is_list_mode'] = True
         self.platform_data[name]['refresh_after_play'] = True
         self.clients[name].set_active(True)
-        self.clients[name].navigate(self._results[index].url,
-                                    lambda: self.dispatch('play') if name == self._active_name else None)
-        self.activities.SetSelection(0)
+        self.clients[name].open_video(self._results[index].url,
+                                      lambda: self.dispatch('play') if name == self._active_name else None)
+        self._reset_player_video(name)
+        if getattr(self, 'player_focus_target', None) is getattr(self, 'player_tabs', None):
+            # The video opens below the tabs: the Player starts at its description, not above it.
+            self.player_focus_target = self.description_link
         self.focus_controls()
-        self.status('Abrindo vídeo. Ctrl+R volta aos resultados; Ctrl+Home volta ao feed.')
+        self.status(f'Abrindo vídeo. Esc volta à lista; {self._feed_shortcut()} volta ao feed.')
 
     def _closing(self, event):
         self._closing_app = True
@@ -2426,6 +2840,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         context = self.platform_data.get('TikTok', {}).pop('follow_verification', None)
         if context and context.get('worker'):
             context['worker'].close()
+        # Closing while a list loads: the indicator must not outlive the window.
+        self._search_progress_timer.Stop()
+        self._stop_tab_timer()
         self._cancel_library()
         self._release_hotkey()
         if getattr(self, '_link_server', None):

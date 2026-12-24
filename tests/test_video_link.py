@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import wx
 
 from tiktok.video_controls import VideoControlError
 from ui.app_frame import MainFrame
@@ -99,7 +100,8 @@ def test_first_loaded_video_refreshes_its_details_automatically(platform):
 @pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube', 'Kwai'])
 def test_automatic_detail_refresh_does_not_announce_author_or_description(platform):
     frame = SimpleNamespace(platform_data={platform: {}}, _active_name=platform,
-                            comment_input=Mock(), _restore_fields=Mock(), status=Mock())
+                            comment_input=Mock(), _restore_fields=Mock(), status=Mock(),
+                            _read_player_states=Mock(), _live_chat_hint=Mock(return_value=''))
     MainFrame._result(frame, platform, 'refresh_info', None,
                       {'ok': True, 'author': '@ana', 'description': 'Descrição automática.'})
     frame.status.assert_not_called()
@@ -109,7 +111,46 @@ def test_automatic_detail_refresh_does_not_announce_author_or_description(platfo
 @pytest.mark.parametrize('action', ['next_video', 'previous_video'])
 def test_video_navigation_does_not_announce_automatic_details(platform, action):
     frame = SimpleNamespace(platform_data={platform: {}}, _active_name=platform,
-                            comment_input=Mock(), _restore_fields=Mock(), status=Mock())
+                            comment_input=Mock(), _restore_fields=Mock(), status=Mock(),
+                            _read_player_states=Mock(), _live_chat_hint=Mock(return_value=''))
     MainFrame._result(frame, platform, action, None,
                       {'ok': True, 'author': '@ana', 'description': 'Descrição automática.'})
     frame.status.assert_not_called()
+
+
+@pytest.fixture
+def link_dialog():
+    """The real Ctrl+O dialog, never shown: its own GetValue() lags behind the field."""
+    app = wx.App(False)
+    dialog = wx.TextEntryDialog(None, 'Cole a URL', 'Abrir link a partir de uma URL')
+    yield dialog
+    dialog.Destroy()
+    app.Destroy()
+
+
+def confirm_typed_link(dialog, value):
+    field = next(child for child in dialog.GetChildren() if isinstance(child, wx.TextCtrl))
+    field.SetValue(value)
+    event = Mock()
+    event.GetEventObject.return_value = dialog.FindWindow(wx.ID_OK)
+    frame = Mock()
+    MainFrame._confirm_video_link(frame, event)
+    return frame, event
+
+
+def test_an_invalid_link_is_announced_and_keeps_the_dialog_open(link_dialog):
+    frame, event = confirm_typed_link(link_dialog, 'não é um link')
+    frame.status.assert_called_once()
+    assert frame.status.call_args.args[0].startswith('Link inválido.')
+    event.Skip.assert_not_called()
+
+
+@pytest.mark.parametrize('value', [
+    'https://www.tiktok.com/@oflavioandradde/video/7721119926450228500',
+    'https://instagram.com/reel/ABC/',
+])
+def test_a_link_typed_in_the_field_closes_the_dialog_without_a_message(link_dialog, value):
+    # The field is read as it is when Abrir vídeo is pressed, not as it was when the dialog opened.
+    frame, event = confirm_typed_link(link_dialog, value)
+    frame.status.assert_not_called()
+    event.Skip.assert_called_once()

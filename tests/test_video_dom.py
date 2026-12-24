@@ -211,6 +211,23 @@ def test_tiktok_comment_is_typed_by_the_application_and_confirmed(page):
     assert not page.locator('#panel').is_visible()
 
 
+def test_tiktok_comment_opens_a_panel_that_was_closed_out_of_the_screen(page):
+    # A closed panel can stay in the page, past the edge of the window, where no click lands.
+    page.set_content(TIKTOK_COMMENT_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    page.evaluate('''() => {
+      const panel = document.getElementById('panel');
+      panel.style.cssText = 'display:block; position:fixed; top:60px; width:350px; left:3000px';
+      const toggle = () => { panel.style.left = panel.style.left === '3000px' ? '400px' : '3000px'; };
+      document.querySelector('[data-e2e=comment-icon]').onclick = toggle;
+      panel.querySelector('[aria-label=Fechar]').onclick = toggle;
+    }''')
+    assert page.evaluate("command('post_comment', {text: 'Comentário novo'})") == {'ok': True}
+    assert page.evaluate('window.typed') == ['Comentário novo']
+    assert page.evaluate("document.getElementById('panel').style.left") == '3000px'
+
+
 def test_tiktok_comment_is_not_published_when_the_editor_rejects_the_text(page):
     page.set_content(TIKTOK_COMMENT_PAGE)
     install_embedded_tiktok(page)
@@ -242,6 +259,70 @@ def test_tiktok_comment_reports_when_the_network_does_not_show_it(page):
     result = page.evaluate("command('post_comment', {text: 'Comentário novo'})")
     assert result['ok'] is False
     assert 'não foi confirmado' in result['error']
+
+
+@pytest.mark.parametrize('text, shown', [
+    ('Que gato 😂', 'eu: Que gato <img alt="😂" src="data:,">'),
+    ('Oi @ana, tudo bem?', 'eu: Oi <a href="/@ana">@ana</a>, tudo bem?'),
+])
+def test_tiktok_comment_is_confirmed_as_tiktok_shows_it(page, text, shown):
+    page.set_content(TIKTOK_COMMENT_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    page.evaluate('''shown => {
+      document.getElementById('post').onclick = () => {
+        const row = document.createElement('div');
+        row.dataset.e2e = 'comment-level-1';
+        row.innerHTML = shown;
+        document.getElementById('list').append(row);
+        document.querySelector('[data-e2e=comment-input] [contenteditable]').textContent = '';
+      };
+    }''', shown)
+    assert page.evaluate("text => command('post_comment', {text})", text) == {'ok': True}
+
+
+def install_comment_answer(page, answer):
+    """Publicar sends TikTok's publish request, answered with `answer`, and lists
+    nothing: only the server's answer can tell what happened."""
+    page.set_content(TIKTOK_COMMENT_PAGE)
+    page.evaluate('''answer => {
+      window.fetch = async () => new Response(JSON.stringify(answer), {headers: {'content-type': 'application/json'}});
+      document.getElementById('post').onclick = () => {
+        window.published = 1;
+        fetch('https://www.tiktok.com/api/comment/publish/?aweme_id=1&text=x');
+      };
+    }''', answer)
+    page.evaluate(Path('ui/web_scripts/media_capture.js').read_text(encoding='utf-8'))
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+
+
+def test_tiktok_comment_accepted_by_the_server_is_confirmed_without_showing_on_the_page(page):
+    install_comment_answer(page, {'status_code': 0, 'comment': {'cid': '1'}})
+    assert page.evaluate("command('post_comment', {text: 'Comentário novo'})") == {'ok': True}
+    # Only the endpoint and the outcome are kept, never the text.
+    assert set(page.evaluate('window.__accessibleCommits[0]')) == {'path', 'action', 'ok', 'at'}
+
+
+@pytest.mark.parametrize('answer, error', [
+    ({'status_code': 3001, 'status_msg': 'Você está comentando rápido demais'},
+     'O TikTok recusou o comentário: Você está comentando rápido demais'),
+    ({'status_code': 3001}, 'O TikTok recusou o comentário. Nada foi publicado.'),
+])
+def test_tiktok_comment_refused_by_the_server_says_so(page, answer, error):
+    install_comment_answer(page, answer)
+    result = page.evaluate("command('post_comment', {text: 'Comentário novo'})")
+    assert (result['ok'], result['error']) == (False, error)
+
+
+def test_tiktok_comment_whose_click_sent_nothing_says_where_it_stopped(page):
+    install_comment_answer(page, {'status_code': 0})
+    page.evaluate("document.getElementById('post').onclick = () => {}")
+    result = page.evaluate("command('post_comment', {text: 'Comentário novo'})")
+    assert result['error'] == 'O envio não foi confirmado. Confira os comentários antes de tentar novamente.'
+    # The log learns the click sent nothing, never what was written.
+    assert result['details'] == {'publish_answered': False, 'field_still_filled': True,
+                                 'post_still_enabled': True, 'shown_before': 0, 'shown_after': 0}
 
 
 def test_initial_details_refresh_waits_for_delayed_video(page):
@@ -285,6 +366,42 @@ def test_tiktok_follow_clicks_feed_button_when_it_exposes_a_state(page):
     assert result['follow_click_sent'] is True
     assert result['expected_state'] is True
     assert page.evaluate("command('author')")['follow_state'] is True
+
+
+def test_tiktok_page_tells_the_follow_state_only_from_a_button_that_says_it(page):
+    page.set_content('''<article><video id="active" style="width:600px;height:400px"></video>
+        <button data-e2e="cinema-video-info-follow" style="width:80px;height:40px">Seguindo</button></article>''')
+    install_embedded_tiktok(page)
+    assert page.evaluate("window.__accessibleFollowState()") is True
+    # The icon on the avatar has no words: the state stays unknown.
+    page.set_content('''<article><video id="active" style="width:600px;height:400px"></video>
+        <button data-e2e="feed-follow" style="width:40px;height:40px"><svg></svg></button></article>''')
+    install_embedded_tiktok(page)
+    assert page.evaluate("window.__accessibleFollowState()") is None
+
+
+def test_tiktok_follow_ignores_a_seguir_button_of_another_account(page):
+    page.set_content("""<article><video id="active" style="width:600px;height:400px"></video>
+        <a href="https://www.tiktok.com/@ana">@ana</a></article>
+      <aside><div role="button" aria-label="Seguir @bia" style="width:80px;height:40px"
+        onclick="window.clicks=(window.clicks || 0)+1"></div></aside>""")
+    install_embedded_tiktok(page)
+    assert page.evaluate("window.__accessibleFollowState()") is None
+    assert page.evaluate("command('toggle_follow')")['ok'] is False
+    assert page.evaluate('window.clicks') is None
+
+
+def test_tiktok_follow_refuses_a_state_read_for_another_author(page):
+    page.set_content("""<article><video id="active" style="width:600px;height:400px"></video>
+      <a href="https://www.tiktok.com/@bia">@bia</a>
+      <button data-e2e="feed-follow" style="width:80px;height:40px"
+        onclick="window.clicks=(window.clicks || 0)+1"></button></article>""")
+    install_embedded_tiktok(page)
+    result = page.evaluate(
+        "command('toggle_follow', {known_follow_state: false, profile_url: 'https://www.tiktok.com/@ana'})")
+    assert result['ok'] is False
+    assert 'O vídeo mudou' in result['error']
+    assert page.evaluate('window.clicks') is None
 
 
 def test_tiktok_follow_uses_the_cinema_layout_text_button(page):
@@ -583,6 +700,20 @@ def test_embedded_copy_link_uses_matching_tiktok_page_state(page):
     result = page.evaluate("command('copy_link')")
     assert result['ok'] is True
     assert result['link'] == 'https://www.tiktok.com/@correto/video/333'
+
+
+def test_tiktok_author_shown_as_unreadable_characters_comes_from_the_profile_link(page):
+    # December 2026: the feed showed the name as "@" and a row of U+FFF4.
+    page.set_content('''
+      <article>
+        <a href="/@ana_lima"><span data-e2e="video-author-uniqueid">@\ufff4 \ufff4 \ufff4:\ufff4</span></a>
+        <div data-e2e="video-desc">Gato tocando piano</div>
+        <video id="active" style="width:300px;height:300px"></video>
+      </article>
+    ''')
+    install_embedded_tiktok(page)
+    result = page.evaluate("command('refresh_info')")
+    assert (result['author'], result['profile_url']) == ('@ana_lima', 'https://www.tiktok.com/@ana_lima')
 
 
 def test_embedded_copy_link_uses_tiktok_share_when_no_canonical_link_is_available(page):
@@ -1345,12 +1476,134 @@ TIKTOK_REAL_COMMENTS_PAGE = '''
   </script>'''
 
 
+def test_tiktok_refresh_waits_for_the_author_layer_mounted_after_the_video(page):
+    # The feed of December 2026: the video sits in the item, while the author
+    # and the description arrive later, in a layer outside it.
+    page.set_content('''
+      <main><div data-e2e="anchoring-player-column">
+        <article data-e2e="recommend-list-item-container"><section data-e2e="feed-video">
+          <video id="active" style="width:300px;height:400px"></video></section></article>
+        <div data-e2e="anchoring-chrome-host" id="chrome"></div>
+      </div></main>
+      <script>
+        setTimeout(() => {
+          document.getElementById('chrome').innerHTML = `
+            <div data-e2e="anchoring-description-layer">
+              <div data-e2e="cinema-creator-identity">
+                <a data-e2e="video-author-avatar" href="/@ana.silva"><img alt="ana.silva"></a>
+                <a href="/@ana.silva"><p>Ana Silva</p></a>
+              </div>
+              <div data-e2e="multiline-text-content"><div data-e2e="video-desc">Receita de bolo</div></div>
+            </div>`;
+        }, 700);
+      </script>''')
+    install_embedded_tiktok(page)
+    info = page.evaluate("command('refresh_info')")
+    assert (info['author'], info['description']) == ('@ana.silva', 'Receita de bolo')
+    assert info['profile_url'] == 'https://www.tiktok.com/@ana.silva'
+
+
 def test_tiktok_lists_each_comment_once_with_its_author(page):
     page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
     install_embedded_tiktok(page)
     comments = page.evaluate("command('comments')")['comments']
     assert [item['text'] for item in comments] == ['ana: Primeiro comentário', 'bia: Segundo comentário']
     assert len({item['id'] for item in comments}) == 2
+
+
+def test_tiktok_comments_carry_the_time_and_likes_the_page_shows(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    # Only the first comment shows a like count; the second keeps just its time.
+    page.evaluate('''() => {
+      const first = document.querySelector('[data-author="ana"] [class*=PCommentSubContent]');
+      first.insertAdjacentHTML('beforeend', '<span data-e2e="comment-like-count">1,2 mil</span>');
+      document.querySelector('[data-author="bia"] [data-e2e=comment-time-1]').textContent = '3-15';
+    }''')
+    install_embedded_tiktok(page)
+    comments = page.evaluate("command('comments')")['comments']
+    assert (comments[0]['time'], comments[0]['likes']) == ('2d', '1,2 mil')
+    assert comments[1]['time'] == '3-15'
+    assert 'likes' not in comments[1]
+
+
+def tiktok_december_comment(author, text, time, likes, level=1):
+    """A comment as TikTok draws it in December 2026: no data-e2e on the date or the likes."""
+    return f'''
+      <div class="css-a-7937d88b--DivCommentItemWrapper evufktr0">
+        <div class="css-b-7937d88b--DivCommentContentWrapper">
+          <div class="css-c-7937d88b--DivCommentHeaderWrapper">
+            <div data-e2e="comment-username-{level}"><a href="/@{author}"><p class="TUXText">{author}</p></a></div>
+          </div>
+          <span data-e2e="comment-level-{level}"><span class="TUXText">{text}</span></span>
+          <div class="css-d-7937d88b--DivCommentSubContentSplitWrapper">
+            <div class="css-e-7937d88b--DivCommentSubContentWrapper">
+              <span class="TUXText">{time}</span>
+              <div><p data-e2e="comment-reply-{level}" role="button" aria-label="Responder">Responder</p></div>
+            </div>
+            <div class="css-f-7937d88b--DivLikeContainer" role="button" aria-label="Curtir vídeo {likes} curtidas"
+              aria-pressed="false"><svg width="10" height="10"></svg><span class="TUXText">{likes}</span></div>
+          </div>
+        </div>
+      </div>'''
+
+
+TIKTOK_DECEMBER_COMMENTS_PAGE = '''
+  <style>
+    video { display:block; width:400px; height:200px; }
+    [role=button], button { display:inline-block; min-width:40px; min-height:24px; }
+    #panel { display:none; }
+  </style>
+  <article><video id="active"></video>
+    <div role="button" data-e2e="comment-icon" aria-label="Comentários"
+      onclick="document.getElementById('panel').style.display='block'">Comentários</div></article>
+  <section id="panel">
+    <div class="css-g-7937d88b--DivCommentListContainer">
+      <div class="css-h-7937d88b--DivCommentObjectWrapper">''' + tiktok_december_comment(
+          'ana', 'Primeiro comentário', '12-9', '97.6K') + '''
+        <div class="css-i-7937d88b--DivReplyContainer" id="thread">
+          <button class="TUXButton" onclick="openThread(this)"><div class="TUXButton-content">
+            <div class="TUXButton-label">Visualizar 2 respostas</div></div></button>
+        </div>
+      </div>
+      <div class="css-h-7937d88b--DivCommentObjectWrapper">''' + tiktok_december_comment(
+          'bia', 'Segundo comentário', '1 sem. atrás', '1389') + '''
+        <div class="css-i-7937d88b--DivReplyContainer"></div>
+      </div>
+    </div>
+    <button aria-label="Fechar" onclick="document.getElementById('panel').style.display='none'">X</button>
+  </section>
+  <script>
+    function openThread(button) {
+      const replies = document.createElement('div');
+      replies.innerHTML = `''' + tiktok_december_comment('carla', 'Primeira resposta', '12-9', '73', level=2) + \
+    tiktok_december_comment('davi', 'Segunda resposta', '12-10', '13', level=2) + '''`;
+      button.replaceWith(...replies.children);
+    }
+  </script>'''
+
+
+def test_tiktok_december_comments_carry_the_time_and_likes_the_page_shows(page):
+    page.set_content(TIKTOK_DECEMBER_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    comments = page.evaluate("command('comments')")['comments']
+    by_text = {item['text']: item for item in comments}
+    assert (by_text['ana: Primeiro comentário']['time'], by_text['ana: Primeiro comentário']['likes']) == ('12-9', '97.6K')
+    assert (by_text['bia: Segundo comentário']['time'], by_text['bia: Segundo comentário']['likes']) == ('1 sem. atrás', '1389')
+
+
+def test_tiktok_december_replies_open_and_stay_under_their_comment(page):
+    # The replies sit beside the comment, in its reply container, and are opened
+    # by "Visualizar N respostas" after the comments were first read.
+    page.set_content(TIKTOK_DECEMBER_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    comments = page.evaluate("command('comments')")['comments']
+    assert [item['text'] for item in comments] == [
+        'ana: Primeiro comentário',
+        '[Resposta] carla: Primeira resposta',
+        '[Resposta] davi: Segunda resposta',
+        'bia: Segundo comentário',
+    ]
+    assert (comments[1]['time'], comments[1]['likes']) == ('12-9', '73')
 
 
 @pytest.mark.parametrize('index, author', [(0, 'ana'), (1, 'bia')])
@@ -1362,6 +1615,40 @@ def test_tiktok_reply_uses_the_responder_of_the_chosen_comment(page, index, auth
     result = page.evaluate("t => command('post_comment', {text: 'Concordo', replyTo: t.id, replyText: t.text})", target)
     assert result == {'ok': True}
     assert page.evaluate('window.sentTo') == [author]
+
+
+def test_tiktok_reply_scrolls_to_a_comment_that_is_not_loaded_yet(page):
+    # Reopened comments show only the first ones; the others come with the scroll.
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    page.evaluate("""([more, last]) => {
+      const list = document.getElementById('comments');
+      list.style.cssText = 'height:120px; overflow-y:auto';
+      const pages = [more, last];
+      let loading = false;
+      list.addEventListener('scroll', () => {
+        if (loading || !pages.length || list.scrollTop + list.clientHeight < list.scrollHeight - 5) return;
+        loading = true;
+        setTimeout(() => { list.insertAdjacentHTML('beforeend', pages.shift()); loading = false; }, 100);
+      });
+    }""", [''.join(tiktok_comment_item(f'p{i}', f'Comentário {i}') for i in range(5)),
+           tiktok_comment_item('zoe', 'Lá embaixo')])
+    result = page.evaluate("command('post_comment', {text: 'Concordo', replyTo: 'antigo', replyText: 'zoe: Lá embaixo'})")
+    assert result == {'ok': True}
+    assert page.evaluate('window.sentTo') == ['zoe']
+
+
+def test_tiktok_reply_never_goes_to_another_comment_with_the_same_id(page):
+    # Ids start over with the page, so an old one may now belong to someone else.
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    other = page.evaluate("command('comments')")['comments'][0]
+    result = page.evaluate("id => command('post_comment', {text: 'Concordo', replyTo: id, replyText: 'zé: sumiu'})", other['id'])
+    assert result['ok'] is False
+    assert 'não está mais disponível' in result['error']
+    assert page.evaluate('window.typed') == []
 
 
 def test_tiktok_reply_finds_a_comment_inside_a_collapsed_thread(page):
@@ -1519,6 +1806,39 @@ def test_tiktok_feed_favorite_refused_by_the_server_is_not_reported_as_done(page
     assert result['error'] == 'O TikTok não confirmou a alteração na conta.'
 
 
+def install_feed_follow(page, answer):
+    page.set_content("""<article><video id="active" style="width:600px;height:400px"></video>
+      <a href="https://www.tiktok.com/@ana">@ana</a>
+      <button data-e2e="cinema-video-info-follow" style="width:80px;height:40px">Seguir</button></article>""")
+    page.evaluate("""answer => {
+      window.fetch = async () => new Response(JSON.stringify(answer), {headers: {'content-type': 'application/json'}});
+      // As on the feed: the button goes away as soon as it is clicked, whatever TikTok answers.
+      document.querySelector('button').onclick = event => {
+        event.currentTarget.remove();
+        fetch('https://www.tiktok.com/api/commit/follow/user/?action_type=1&user_id=1');
+      };
+    }""", answer)
+    page.evaluate(Path('ui/web_scripts/media_capture.js').read_text(encoding='utf-8'))
+    install_embedded_tiktok(page)
+
+
+def test_tiktok_follow_refused_by_the_server_says_so_in_tiktoks_words(page):
+    install_feed_follow(page, {'status_code': 10000, 'status_msg': 'Você está seguindo rápido demais'})
+    result = page.evaluate("command('toggle_follow')")
+    assert result['ok'] is False
+    assert result['error'] == ('O TikTok recusou a alteração de seguimento de @ana. '
+                               'Motivo: Você está seguindo rápido demais')
+
+
+def test_tiktok_follow_accepted_by_the_server_is_reported_with_its_answer(page):
+    install_feed_follow(page, {'status_code': 0})
+    result = page.evaluate("command('toggle_follow')")
+    assert result['follow_click_sent'] is True and result['follow_commit'] is True
+    assert result['expected_state'] is True
+    # Without the button TikTok shows nothing to click: the menu leaves Seguir out.
+    assert page.evaluate("window.__accessibleHasFollowButton()") is False
+
+
 def test_tiktok_like_is_not_clicked_through_a_login_dialog(page):
     page.set_content(TIKTOK_LIKE_PAGE)
     install_embedded_tiktok(page)
@@ -1566,9 +1886,9 @@ def test_tiktok_comments_only_expand_replies_and_stay_within_the_click_limit(pag
       }
       const send = window.__accessibleTransport.runtime.sendMessage;
       window.clicks = 0;
-      // The application accepts at most four clicks per command.
+      // The application accepts at most ten clicks to read the comments.
       window.__accessibleTransport.runtime.sendMessage = message => {
-        if (message.type === 'accessible-reels-trusted-click' && ++window.clicks > 4) {
+        if (message.type === 'accessible-reels-trusted-click' && ++window.clicks > 10) {
           return new Promise(resolve => setTimeout(() => resolve({ok: false}), 5000));
         }
         return send(message);
@@ -1579,8 +1899,88 @@ def test_tiktok_comments_only_expand_replies_and_stay_within_the_click_limit(pag
     assert time.monotonic() - started < 10
     assert len(result['comments']) == 2
     assert page.evaluate('window.pressed') == ['replies', 'replies']
-    assert page.evaluate('window.clicks') <= 4
+    assert page.evaluate('window.clicks') <= 10
     assert not page.locator('#panel').is_visible()
+
+
+def test_tiktok_comments_open_the_replies_of_up_to_eight_comments(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE.replace(
+        tiktok_comment_item('bia', 'Segundo comentário'),
+        ''.join(tiktok_comment_item(f'autor{n}', f'Comentário {n}') for n in range(10))))
+    install_embedded_tiktok(page)
+    page.evaluate('''() => {
+      window.pressed = [];
+      document.querySelectorAll('#comments > div').forEach((item, index) => {
+        const button = document.createElement('button');
+        button.textContent = 'Ver 1 resposta';
+        button.onclick = () => {
+          window.pressed.push(index);
+          item.querySelector('[class*=DivReplyContainer]').insertAdjacentHTML('beforeend',
+            `<div data-e2e="comment-reply-item"><span data-e2e="comment-username-2">r${index}</span>
+             <p data-e2e="comment-level-2"><span>Resposta ${index}</span></p></div>`);
+          button.remove();
+        };
+        item.append(button);
+      });
+      const send = window.__accessibleTransport.runtime.sendMessage;
+      window.clicks = 0;
+      window.__accessibleTransport.runtime.sendMessage = message =>
+        message.type === 'accessible-reels-trusted-click' && ++window.clicks > 10
+          ? Promise.resolve({ok: false}) : send(message);
+    }''')
+    comments = page.evaluate("command('comments')")['comments']
+    assert len(page.evaluate('window.pressed')) == 8
+    assert page.evaluate('window.clicks') <= 10
+    texts = [item['text'] for item in comments]
+    assert texts.count('[Resposta] r0: Resposta 0') == 1
+    # Each reply stays right under the comment it answers.
+    assert texts.index('[Resposta] r0: Resposta 0') == texts.index('ana: Primeiro comentário') + 1
+    assert texts.index('[Resposta] r1: Resposta 1') == texts.index('autor0: Comentário 0') + 1
+    assert not page.locator('#panel').is_visible()
+
+
+def test_tiktok_reply_does_not_answer_a_comment_that_only_starts_the_same(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    result = page.evaluate("command('post_comment', {text: 'Concordo', replyTo: 'x', replyText: 'ana: Primeiro'})")
+    assert result['ok'] is False
+    assert 'não está mais disponível' in result['error']
+    assert page.evaluate('window.typed') == []
+    assert page.evaluate('window.sentTo') is None
+
+
+def test_tiktok_reply_ignores_an_id_that_now_marks_another_comment(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    comments = {item['text']: item for item in page.evaluate("command('comments')")['comments']}
+    ana, bia = comments['ana: Primeiro comentário'], comments['bia: Segundo comentário']
+    # TikTok rebuilt the panel and the id read before is now on another comment.
+    page.evaluate('''([a, b]) => {
+      const first = document.querySelector(`[data-accessible-reels-comment-id="${a}"]`);
+      const second = document.querySelector(`[data-accessible-reels-comment-id="${b}"]`);
+      first.setAttribute('data-accessible-reels-comment-id', b);
+      second.setAttribute('data-accessible-reels-comment-id', a);
+    }''', [ana['id'], bia['id']])
+    result = page.evaluate("t => command('post_comment', {text: 'Concordo', replyTo: t.id, replyText: t.text})", ana)
+    assert result == {'ok': True}
+    assert page.evaluate('window.sentTo') == ['ana']
+
+
+def test_tiktok_comment_is_not_confirmed_by_someone_elses_with_the_same_text(page):
+    page.set_content(TIKTOK_COMMENT_PAGE.replace('<div id="list"></div>',
+                                                 '<div id="list"><div data-e2e="comment-level-1">bia: Concordo</div></div>'))
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    # The site accepts the click and empties the field, but never lists this comment.
+    page.evaluate('''() => document.getElementById('post').onclick = () => {
+      document.querySelector('[data-e2e=comment-input] [contenteditable]').textContent = '';
+      window.published = 1;
+    }''')
+    result = page.evaluate("command('post_comment', {text: 'Concordo'})")
+    assert result['ok'] is False
+    assert 'não foi confirmado' in result['error']
 
 
 def test_tiktok_comment_ids_never_repeat_after_the_list_is_rebuilt(page):
@@ -1677,3 +2077,82 @@ def test_live_chat_fails_gracefully_outside_live(page):
     res_toggle = page.evaluate("command('toggle_live_chat')")
     assert res_toggle["ok"] is False
     assert "Você não está em uma live." in res_toggle["error"]
+
+
+TIKTOK_EMPTY_COMMENTS_PAGE = TIKTOK_COMMENT_PAGE.replace(
+    '<div data-e2e="comment-level-1">ana: Primeiro comentário</div>', '<p class="css-x-DivCommentEmpty">{notice}</p>'
+).replace('>Comentários</div>\n  </article>', '>Comentários</div>\n    {counter}\n  </article>')
+
+
+@pytest.mark.parametrize('counter, notice, ok, expected', [
+    ('<strong data-e2e="comment-count">1.234</strong>', '', False, 'mostra 1.234 comentários'),
+    ('<strong data-e2e="comment-count">0</strong>', '', True, 'none'),
+    ('', 'Seja o primeiro a comentar!', True, 'none'),
+    ('<strong data-e2e="comment-count">12</strong>', 'Os comentários estão desativados', False, 'desativados'),
+    ('', '', True, 'unknown'),
+])
+def test_tiktok_empty_comments_say_why_they_are_empty(page, counter, notice, ok, expected):
+    assert '{counter}' in TIKTOK_EMPTY_COMMENTS_PAGE
+    page.set_content(TIKTOK_EMPTY_COMMENTS_PAGE.replace('{counter}', counter).replace('{notice}', notice))
+    install_embedded_tiktok(page)
+    result = page.evaluate("command('comments')")
+    assert result['ok'] is ok, result
+    if ok:
+        assert (result['comments'], result['empty']) == ([], expected)
+    else:
+        assert expected in result['error']
+    assert not page.locator('#panel').is_visible()
+
+
+def use_side_panel(page):
+    # The side panel has no close button: the comments button opens and closes it.
+    page.evaluate("""() => {
+      const panel = document.getElementById('panel');
+      panel.querySelector('[aria-label=Fechar]').remove();
+      document.querySelector('[data-e2e=comment-icon]').onclick = () => {
+        panel.style.display = panel.style.display === 'block' ? 'none' : 'block';
+      };
+    }""")
+
+
+def test_tiktok_reply_works_after_reading_in_a_panel_without_close_button(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    install_trusted_typing(page)
+    use_side_panel(page)
+    target = page.evaluate("command('comments')")['comments'][0]
+    assert page.evaluate("document.getElementById('panel').style.display") == 'none'
+    result = page.evaluate("t => command('post_comment', {text: 'Concordo', replyTo: t.id, replyText: t.text})", target)
+    assert result == {'ok': True}
+    assert page.evaluate('window.sentTo') == ['ana']
+
+
+def test_tiktok_comments_are_read_when_the_side_panel_is_already_open(page):
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    use_side_panel(page)
+    page.evaluate("document.getElementById('panel').style.display = 'block'")
+    result = page.evaluate("command('comments')")
+    assert result['ok'] is True
+    assert [item['text'] for item in result['comments'] if 'Segundo' in item['text']]
+
+
+def test_tiktok_comments_load_past_the_first_page(page):
+    # More comments load only while the space after the last one is in view.
+    page.set_content(TIKTOK_REAL_COMMENTS_PAGE)
+    install_embedded_tiktok(page)
+    page.evaluate("""pages => {
+      const list = document.getElementById('comments');
+      list.style.cssText = 'height:200px; overflow-y:auto';
+      const more = document.createElement('p');
+      more.style.cssText = 'height:80px; margin:16px 0 0';
+      list.append(more);
+      new IntersectionObserver((entries, observer) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        more.insertAdjacentHTML('beforebegin', pages.shift());
+        if (!pages.length) { observer.disconnect(); more.remove(); }
+      }, {root: list}).observe(more);
+    }""", [''.join(tiktok_comment_item(f'p{n}{i}', f'Página {n} item {i}') for i in range(5)) for n in range(3)])
+    result = page.evaluate("command('comments')")
+    assert result['ok'] is True
+    assert len([item for item in result['comments'] if 'Página' in item['text']]) == 15

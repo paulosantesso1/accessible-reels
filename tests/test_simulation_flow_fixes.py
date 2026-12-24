@@ -259,8 +259,8 @@ class TestSearchQueryLengthValidation:
 
         MainFrame.search(frame)
 
-        frame.clients[platform].navigate.assert_called_once()
-        nav_url = frame.clients[platform].navigate.call_args.args[0]
+        frame._start_search_worker.assert_called_once()
+        nav_url = frame._start_search_worker.call_args.args[1]
         if platform == "TikTok":
             assert "https://www.tiktok.com/search/video?q=futebol+ao+vivo" == nav_url
         elif platform == "YouTube":
@@ -547,7 +547,9 @@ class TestNestedRepliesAndPrefixing:
         child_id = child_comment["id"]
 
         # 2. Aciona o comando de responder direcionado ao ID da resposta aninhada
-        reply_res = page.evaluate(f"command('reply_comment', {{id: '{child_id}', text: ''}})")
+        # The comment is chosen by its exact text, as the application sends it.
+        reply_res = page.evaluate("([id, text]) => command('reply_comment', {id, text})",
+                                  [child_id, child_comment["text"]])
         assert reply_res.get("replyTo") is not None
 
         # 3. Confirma que o botão 'Responder' clicado foi o do elemento filho, não do pai
@@ -570,7 +572,7 @@ class TestSimulationFlowIntegration:
         frame.query_field.GetValue.return_value = "react e python"
         MainFrame.search(frame)
 
-        nav_url = frame.clients["TikTok"].navigate.call_args.args[0]
+        nav_url = frame._start_search_worker.call_args.args[1]
         assert nav_url == "https://www.tiktok.com/search/video?q=react+e+python"
 
         # 2. Simulação de resposta da rede com itens
@@ -666,38 +668,56 @@ class TestNewlyPostedCommentFocusAndSelection:
         frame._set_reply_target.assert_called_once_with(None)
         call_after.assert_called_once_with(frame.dispatch, "open_comments")
 
-    def test_open_comments_sets_selection_and_focus_on_newly_posted_comment(self):
-        """Ao carregar comentários, o item que contém o texto recém-postado é selecionado e focado."""
+    @staticmethod
+    def render_frame(focus_text, comments, page=1):
+        """Um MainFrame mínimo para desenhar a lista de comentários na tela indicada."""
         frame = make_mock_frame()
         frame.comments_list = Mock()
-        frame.comment_entry = Mock()
         frame.activities = Mock()
+        frame.activities.GetSelection.return_value = page
         frame._show_selected_comment = Mock()
-        frame.platform_data = {
-            "TikTok": {
-                "comment_posted": "Comentário publicado.",
-                "focus_comment_text": "meu novo comentário",
-            }
-        }
+        frame._selected_comment = Mock(return_value=None)
+        frame._reply_target = None
+        frame._comment_order = "network"
+        frame.platform_data = {"TikTok": {"comments": comments, "focus_comment_text": focus_text}}
+        return frame
+
+    def test_open_comments_sets_selection_and_focus_on_newly_posted_comment(self):
+        """Ao desenhar a lista, o comentário recém-postado é selecionado e focado."""
         loaded_comments = [
             {"id": "c1", "text": "outro_usuario: Olá mundo"},
             {"id": "c2", "text": "minha_conta: meu novo comentário"},
             {"id": "c3", "text": "terceiro: Bacana"},
         ]
-        frame._comment_items = loaded_comments
+        frame = self.render_frame("meu novo comentário", loaded_comments)
 
-        MainFrame._result(
-            frame,
-            "TikTok",
-            "open_comments",
-            None,
-            {"ok": True, "comments": loaded_comments},
-        )
+        MainFrame._render_comments(frame)
 
         # O índice 1 (que corresponde a "minha_conta: meu novo comentário") deve ser selecionado
         frame.comments_list.SetSelection.assert_called_with(1)
         frame.comments_list.SetFocus.assert_called_once()
-        frame._show_selected_comment.assert_called_once()
+        assert frame._posted_comment_found is True
+        assert "focus_comment_text" not in frame.platform_data["TikTok"]
+
+    def test_posted_comment_not_listed_is_not_replaced_by_someone_elses(self):
+        """'ok' não é o 'tá ok' de outra pessoa: sem o comentário, a seleção não vai para outro."""
+        frame = self.render_frame("ok", [{"id": "c1", "text": "joão: tá ok"},
+                                         {"id": "c2", "text": "ana: Bacana"}])
+
+        MainFrame._render_comments(frame)
+
+        assert frame._posted_comment_found is False
+        frame.comments_list.SetSelection.assert_called_with(0)
+
+    def test_list_drawn_away_from_the_comments_keeps_the_posted_comment_for_later(self):
+        """Fora da tela de comentários, a lista não puxa o foco para o comentário publicado."""
+        frame = self.render_frame("meu novo comentário",
+                                  [{"id": "c1", "text": "minha_conta: meu novo comentário"}], page=0)
+
+        MainFrame._render_comments(frame)
+
+        frame.comments_list.SetFocus.assert_not_called()
+        assert frame.platform_data["TikTok"]["focus_comment_text"] == "meu novo comentário"
 
 
 # =============================================================================

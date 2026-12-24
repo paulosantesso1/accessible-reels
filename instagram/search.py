@@ -25,7 +25,7 @@ def validate_reel_url(value: Any) -> str:
     return f"https://www.instagram.com/reel/{match[2]}/"
 
 
-def normalize_reel_results(values: Any) -> tuple[SearchResult, ...]:
+def normalize_reel_results(values: Any, limit: int = 50) -> tuple[SearchResult, ...]:
     if not isinstance(values, list):
         return ()
     results = []
@@ -45,6 +45,6 @@ def normalize_reel_results(values: Any) -> tuple[SearchResult, ...]:
             " ".join(str(value.get("author") or "Autor desconhecido").split()),
             " ".join(str(value.get("description") or "").split()),
         ))
-        if len(results) == 50:
+        if len(results) >= limit:
             break
     return tuple(results)

@@ -157,8 +157,10 @@ def test_close_live_chat_deactivates_and_restores_player():
         _live_chat_open=True,
         clients={"TikTok": mock_client},
         activities=activities,
-        details_field=details_field,
+        player_focus_target=details_field,
+        interface_hidden=False,
     )
+    frame._show_player_page.side_effect = lambda: MainFrame._show_player_page(frame)
     MainFrame._close_live_chat(frame, notify=True)
     assert frame._live_chat_open is False
     mock_client.execute.assert_called_once_with("toggle_live_chat", {"force_stop": True}, pytest.approx(mock_client.execute.call_args[0][2]))

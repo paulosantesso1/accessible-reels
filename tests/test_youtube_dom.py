@@ -330,6 +330,144 @@ def post(page, text):
     return page.evaluate("text => window.ytCommand('post_comment', {text})", text)
 
 
+@pytest.mark.parametrize('text, shown', [
+    ('Que gato 😂', 'Que gato <img alt="😂" src="data:,">'),
+    ('Oi @ana, tudo bem?', 'Oi <a href="/@ana">@ana</a>, tudo bem?'),
+])
+def test_youtube_comment_is_confirmed_as_youtube_shows_it(page, text, shown):
+    install_youtube_comments(page)
+    page.evaluate('''shown => {
+      document.querySelector('#submit-button button').onclick = function() {
+        const thread = document.createElement('ytd-comment-thread-renderer');
+        thread.innerHTML = `<span id="content-text">${shown}</span>`;
+        document.getElementById('yt-threads').prepend(thread);
+        document.getElementById('contenteditable-root').textContent = '';
+        this.disabled = true;
+      };
+    }''', shown)
+    assert post(page, text) == {"ok": True}
+
+
+def test_youtube_details_come_from_the_player_when_the_header_is_not_there(page):
+    # The Shorts page of December 2026 before its header is mounted: the tab is
+    # titled "- YouTube" and only the player knows what it is playing.
+    page.evaluate('''() => {
+      document.title = '- YouTube';
+      const player = document.createElement('div');
+      player.id = 'shorts-player';
+      player.className = 'html5-video-player';
+      player.getVideoData = () => ({video_id: 'abc', title: ' O gato  pianista ', author: 'Canal da Ana'});
+      document.body.append(player);
+      player.append(document.getElementById('active'));
+    }''')
+    info = command(page, 'refresh_info')
+    assert (info['author'], info['description']) == ('Canal da Ana', 'O gato pianista')
+
+
+def test_youtube_details_wait_for_the_player_to_know_its_video(page):
+    page.evaluate('''() => {
+      document.title = '- YouTube';
+      const player = document.createElement('div');
+      player.className = 'html5-video-player';
+      window.playing = {title: '', author: ''};
+      player.getVideoData = () => window.playing;
+      document.body.append(player);
+      player.append(document.getElementById('active'));
+      setTimeout(() => { window.playing = {title: 'Receita de bolo', author: 'Bia'}; }, 700);
+    }''')
+    info = command(page, 'refresh_info')
+    assert (info['author'], info['description']) == ('Bia', 'Receita de bolo')
+
+
+def test_youtube_channel_name_repeated_for_its_tooltip_is_read_once(page):
+    page.evaluate('''() => {
+      document.body.insertAdjacentHTML('afterbegin',
+        '<div id="wrap"><ytd-channel-name><span>Movie Cortes</span> <span>Movie Cortes</span></ytd-channel-name></div>');
+      document.getElementById('wrap').append(document.getElementById('active'));
+    }''')
+    assert command(page, 'refresh_info')['author'] == 'Movie Cortes'
+
+
+def test_youtube_comments_carry_the_time_and_likes_the_page_shows(page):
+    install_youtube_comments(page)
+    page.evaluate('''() => {
+      const add = html => {
+        const thread = document.createElement('ytd-comment-thread-renderer');
+        thread.innerHTML = html;
+        document.getElementById('yt-threads').append(thread);
+      };
+      add(`<a id="author-text">@ana</a><span id="published-time-text"><a> há 2 dias (editado) </a></span>
+           <span id="content-text">Primeiro</span><span id="vote-count-middle"> 1,2 mil </span>`);
+      add('<a id="author-text">@bia</a><span id="content-text">Segundo</span><span id="vote-count-middle"></span>');
+    }''')
+    result = command(page, 'comments')
+    assert result['ok'] is True
+    first, second = result['comments']
+    assert first == {'id': first['id'], 'text': '@ana: Primeiro', 'time': 'há 2 dias (editado)', 'likes': '1,2 mil'}
+    assert second == {'id': second['id'], 'text': '@bia: Segundo'}
+
+
+def add_player_close_button(page):
+    # YouTube's player comes before the panel and keeps hidden close buttons of its own.
+    page.evaluate('''() => document.body.insertAdjacentHTML('afterbegin',
+      '<button aria-label="Fechar" style="display:none" onclick="window.playerClosed = true"></button>')''')
+
+
+def comment_panel_state(page):
+    return page.locator("#yt-panel").get_attribute("visibility")
+
+
+def test_youtube_comments_load_past_the_first_page(page):
+    # The list's continuation only loads once it is in view. Conversations have
+    # hidden continuations of their own, which come before it in the document.
+    install_youtube_comments(page)
+    page.evaluate('''() => {
+      const list = document.getElementById('yt-threads');
+      list.style.cssText = 'height:300px; overflow-y:auto';
+      const more = document.createElement('ytd-continuation-item-renderer');
+      more.style.cssText = 'display:block; height:280px; margin-top:16px';
+      list.append(more);
+      let pages = 0;
+      const load = () => {
+        for (let i = 1; i <= 5; i++) {
+          const thread = document.createElement('ytd-comment-thread-renderer');
+          thread.style.height = '100px';
+          thread.innerHTML = `<span id="content-text">Comentário ${pages * 5 + i}</span>
+            <ytd-continuation-item-renderer style="display:none"></ytd-continuation-item-renderer>`;
+          more.before(thread);
+        }
+        if (++pages === 3) more.remove();
+      };
+      load();
+      new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) load();
+      }, {root: list}).observe(more);
+    }''')
+    result = command(page, 'comments')
+    assert result['ok'] is True
+    assert [item['text'] for item in result['comments']] == [f'Comentário {i}' for i in range(1, 16)]
+
+
+@pytest.mark.parametrize("action", ["comments", "close_comments"])
+def test_youtube_comment_panel_is_closed_by_its_own_button(page, action):
+    install_youtube_comments(page)
+    add_player_close_button(page)
+    page.click("#comments-button button")
+    page.evaluate('''() => { document.getElementById('yt-threads').innerHTML =
+      '<ytd-comment-thread-renderer><span id="content-text">Oi</span></ytd-comment-thread-renderer>'; }''')
+    assert command(page, action)['ok'] is True
+    assert comment_panel_state(page) == "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN"
+    assert page.evaluate("window.playerClosed") is None
+
+
+def test_youtube_comment_panel_is_closed_after_publishing(page):
+    install_youtube_comments(page)
+    add_player_close_button(page)
+    assert post(page, "Comentário novo") == {"ok": True}
+    assert comment_panel_state(page) == "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN"
+    assert page.evaluate("window.playerClosed") is None
+
+
 def test_youtube_comment_is_typed_by_the_application_and_confirmed(page):
     install_youtube_comments(page)
     assert post(page, "Comentário novo") == {"ok": True}
@@ -370,6 +508,25 @@ def test_youtube_comment_does_not_close_a_panel_that_is_already_open(page):
     page.evaluate("document.getElementById('yt-panel').setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED')")
     assert post(page, "Comentário novo") == {"ok": True}
     assert "Comentários" not in page.evaluate("window.clicked")
+
+
+def test_youtube_comments_read_from_a_panel_that_is_already_open(page):
+    install_youtube_comments(page)
+    page.evaluate('''() => {
+      const panel = document.getElementById('yt-panel');
+      panel.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED');
+      document.getElementById('yt-threads').innerHTML =
+        '<ytd-comment-thread-renderer><span id="content-text">Comentário aberto</span></ytd-comment-thread-renderer>';
+      // On YouTube the comments button opens and closes the panel.
+      document.querySelector('#comments-button button').onclick = () => {
+        window.toggled = (window.toggled || 0) + 1;
+        panel.setAttribute('visibility', panel.getAttribute('visibility').endsWith('EXPANDED')
+          ? 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN' : 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED');
+      };
+    }''')
+    result = command(page, 'comments')
+    assert [item['text'] for item in result['comments']] == ['Comentário aberto']
+    assert page.evaluate("window.toggled || 0") == 0
 
 
 def test_youtube_empty_comment_is_refused_without_touching_the_page(page):
@@ -482,3 +639,133 @@ def test_youtube_new_comment_ignores_a_reply_box_left_open(page):
     assert post(page, "Comentário normal") == {"ok": True}
     assert page.locator("#yt-threads > ytd-comment-thread-renderer #content-text").first.inner_text() == "Comentário normal"
     assert page.locator("#replies > *").count() == 0
+
+
+def test_youtube_comments_open_the_replies_and_list_them_under_their_comment(page):
+    install_youtube_comments(page)
+    page.evaluate('''() => {
+      const add = (html, id) => {
+        const thread = document.createElement('ytd-comment-thread-renderer');
+        thread.innerHTML = html;
+        if (id) thread.id = id;
+        document.getElementById('yt-threads').append(thread);
+      };
+      add(`<ytd-comment-renderer><a id="author-text">@ana</a><span id="content-text">Primeiro</span></ytd-comment-renderer>
+           <div id="replies"><ytd-comment-replies-renderer><div id="more-replies"><button>1 resposta</button></div>
+           </ytd-comment-replies-renderer></div>`, 'thread-ana');
+      add('<ytd-comment-renderer><a id="author-text">@bia</a><span id="content-text">Segundo</span></ytd-comment-renderer>');
+      document.querySelector('#more-replies button').onclick = () => {
+        const reply = document.createElement('ytd-comment-renderer');
+        reply.innerHTML = '<a id="author-text">@carla</a><span id="content-text">Uma resposta</span>';
+        document.querySelector('#thread-ana #replies').append(reply);
+        document.getElementById('more-replies').remove();
+      };
+    }''')
+    result = command(page, 'comments')
+    assert result['ok'] is True
+    assert [item['text'] for item in result['comments']] == [
+        '@ana: Primeiro', '[Resposta] @carla: Uma resposta', '@bia: Segundo']
+    assert page.evaluate("window.clicked") == ['1 resposta']
+
+
+def test_youtube_reply_ignores_an_id_that_now_marks_another_comment(page):
+    install_youtube_comments(page)
+    add_youtube_thread(page)
+    # YouTube reused the element of the comment read before for another comment.
+    page.evaluate('''() => {
+      const other = document.createElement('ytd-comment-thread-renderer');
+      other.setAttribute('data-accessible-reels-comment-id', 'yt-comment-1');
+      other.innerHTML = '<ytd-comment-renderer><a id="author-text">@bia</a><span id="content-text">Outro</span></ytd-comment-renderer>';
+      document.getElementById('yt-threads').prepend(other);
+    }''')
+    assert reply(page, "Concordo") == {"ok": True}
+    assert page.locator("#thread-ana #replies #content-text").inner_text() == "Concordo"
+
+
+def test_youtube_reply_scrolls_to_a_comment_that_is_not_loaded_yet(page):
+    # Reopened comments show only the first ones; the others come with the scroll.
+    install_youtube_comments(page)
+    add_youtube_thread(page)
+    page.evaluate('''() => {
+      const list = document.getElementById('yt-threads');
+      const wanted = document.getElementById('thread-ana');
+      list.style.cssText = 'height:300px; overflow-y:auto';
+      const more = document.createElement('ytd-continuation-item-renderer');
+      more.style.cssText = 'display:block; height:280px; margin-top:16px';
+      const filler = () => {
+        for (let i = 0; i < 5; i++) {
+          const thread = document.createElement('ytd-comment-thread-renderer');
+          thread.style.height = '100px';
+          thread.innerHTML = '<a id="author-text">@bia</a><span id="content-text">Outro</span>';
+          list.append(thread);
+        }
+      };
+      wanted.remove();
+      filler();
+      list.append(more);
+      new IntersectionObserver((entries, observer) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        more.remove();
+        filler();
+        list.append(wanted);
+      }, {root: list}).observe(more);
+    }''')
+    assert reply(page, "Concordo") == {"ok": True}
+    assert page.locator("#thread-ana #replies #content-text").inner_text() == "Concordo"
+
+
+def test_youtube_reply_without_the_replied_text_is_not_sent_as_a_new_comment(page):
+    install_youtube_comments(page)
+    add_youtube_thread(page)
+    result = reply(page, "Concordo", reply_text="")
+    assert result["ok"] is False
+    assert "não está mais disponível" in result["error"]
+    assert page.evaluate("window.typed") == []
+    assert page.evaluate("window.published") is None
+
+
+def test_youtube_comment_is_not_confirmed_by_someone_elses_with_the_same_text(page):
+    install_youtube_comments(page)
+    add_youtube_thread(page)
+    page.evaluate('''() => {
+      document.querySelector('#thread-ana #content-text').textContent = 'Concordo';
+      // The site accepts the click and empties the field, but never lists this comment.
+      document.querySelector('#submit-button button').onclick = () => {
+        document.getElementById('contenteditable-root').textContent = '';
+      };
+    }''')
+    result = post(page, "Concordo")
+    assert result["ok"] is False
+    assert "não foi confirmado" in result["error"]
+
+
+@pytest.mark.parametrize('counter, notice, ok, expected', [
+    ('1,2 mil', '', False, 'mostra 1,2 mil comentários'),
+    ('0', '', True, 'none'),
+    ('', 'Os comentários estão desativados.', False, 'desativados'),
+    ('', '', True, 'unknown'),
+])
+def test_youtube_empty_comments_say_why_they_are_empty(page, counter, notice, ok, expected):
+    install_youtube_comments(page)
+    page.evaluate('''([counter, notice]) => {
+      const button = document.querySelector('#comments-button button');
+      if (counter) button.insertAdjacentHTML('beforeend', `<span>${counter}</span>`);
+      document.getElementById('yt-panel').insertAdjacentHTML('beforeend', `<p>${notice}</p>`);
+    }''', [counter, notice])
+    result = command(page, 'comments')
+    assert result['ok'] is ok, result
+    if ok:
+        assert (result['comments'], result['empty']) == ([], expected)
+    else:
+        assert expected in result['error']
+
+
+def test_youtube_reply_never_goes_to_another_comment_with_the_same_id(page):
+    install_youtube_comments(page)
+    add_youtube_thread(page)
+    page.evaluate("document.getElementById('thread-ana').setAttribute('data-accessible-reels-comment-id', 'yt-comment-1')")
+    result = reply(page, "Concordo", reply_text="@zé: apagado")
+    assert result["ok"] is False
+    assert "não está mais disponível" in result["error"]
+    assert page.evaluate("window.typed") == []

@@ -368,3 +368,178 @@ def test_live_stream_audio_download_is_also_blocked():
     assert frame._download_busy is False
     frame.choose_download_file.assert_not_called()
     frame.status.assert_called_once_with('Não é possível baixar uma transmissão ao vivo em andamento.')
+
+
+# --- Download engine self-update -------------------------------------------------------------
+
+import sys
+
+import video_download
+
+
+@pytest.fixture
+def engine(tmp_path, monkeypatch):
+    """An installed app with its bundled engine, and no failure-update cooldown left over."""
+    exe = tmp_path / "yt-dlp.exe"
+    exe.write_bytes(b"engine")
+    monkeypatch.setattr(video_download, "ytdlp_path", lambda: exe)
+    monkeypatch.setattr(video_download, "_last_failure_update", None)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    return exe
+
+
+def update_process(stdout="Updated yt-dlp to stable@2026.12.10", returncode=0):
+    return Mock(returncode=returncode, stdout=stdout, stderr="")
+
+
+def saved_settings(tmp_path):
+    return json.loads((tmp_path / "Accessible Reels" / "download-settings.json").read_text(encoding="utf-8"))
+
+
+def test_engine_updates_silently_once_a_day_and_remembers_when(engine, tmp_path):
+    with patch("subprocess.run", return_value=update_process()) as run:
+        thread = video_download.auto_update_ytdlp(local_app_data=tmp_path, clock=lambda: 1000.0)
+        thread.join(5)
+    assert run.call_args.args[0] == [str(engine), "-U"]
+    assert run.call_args.kwargs["timeout"] == video_download.YTDLP_UPDATE_TIMEOUT
+    assert saved_settings(tmp_path)["ytdlp_last_update_check"] == 1000.0
+
+    later = 1000.0 + video_download.YTDLP_UPDATE_INTERVAL - 1
+    assert video_download.auto_update_ytdlp(local_app_data=tmp_path, clock=lambda: later) is None
+
+
+def test_engine_update_is_due_again_after_a_day(engine, tmp_path):
+    video_download.save_download_settings({"ytdlp_last_update_check": 0.0}, local_app_data=tmp_path)
+    with patch("subprocess.run", return_value=update_process()):
+        thread = video_download.auto_update_ytdlp(
+            local_app_data=tmp_path, clock=lambda: float(video_download.YTDLP_UPDATE_INTERVAL))
+        assert thread is not None
+        thread.join(5)
+
+
+def test_engine_does_not_update_by_itself_when_the_setting_is_off(engine, tmp_path):
+    video_download.save_download_settings({"check_ytdlp_updates": False}, local_app_data=tmp_path)
+    with patch("subprocess.run") as run:
+        assert video_download.auto_update_ytdlp(local_app_data=tmp_path) is None
+    run.assert_not_called()
+
+
+def test_engine_is_not_rewritten_when_running_from_source(engine, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    with patch("subprocess.run") as run:
+        assert video_download.auto_update_ytdlp(local_app_data=tmp_path) is None
+    run.assert_not_called()
+
+
+def test_failed_background_update_stays_quiet_and_retries_next_time(engine, tmp_path):
+    with patch("subprocess.run", return_value=update_process("sem internet", returncode=1)):
+        video_download.auto_update_ytdlp(local_app_data=tmp_path, clock=lambda: 1000.0).join(5)
+    assert "ytdlp_last_update_check" not in video_download.load_download_settings(local_app_data=tmp_path)
+
+
+def test_background_update_steps_aside_while_a_download_runs(engine, tmp_path, monkeypatch):
+    monkeypatch.setattr(video_download, "_active_downloads", 1)
+    with patch("subprocess.run") as run:
+        video_download.auto_update_ytdlp(local_app_data=tmp_path).join(5)
+    run.assert_not_called()
+
+
+def test_stuck_engine_update_gives_up_with_a_readable_error():
+    import subprocess
+    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("yt-dlp", 60)):
+        with pytest.raises(VideoDownloadError, match="demorou demais"):
+            update_ytdlp("yt-dlp.exe")
+
+
+def test_download_waits_only_briefly_for_an_update_in_progress(tmp_path, monkeypatch):
+    monkeypatch.setattr(video_download, "DOWNLOAD_WAIT_FOR_UPDATE", 0.05)
+    output = tmp_path / "video.mp4"
+    output.touch()
+    video_download._engine_update_lock.acquire()
+    try:
+        with patch("subprocess.Popen", return_value=audio_process(str(output))):
+            assert download_video("https://www.instagram.com/reel/ABC/", "Instagram", tmp_path) == output
+    finally:
+        video_download._engine_update_lock.release()
+
+
+def test_refused_download_updates_the_engine_says_so_and_tries_again(engine, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    output = tmp_path / "video.mp4"
+    refused = audio_process("ERROR: Unsupported URL", returncode=1)
+    worked = audio_process(str(output))
+    worked.wait.side_effect = output.touch
+    notice = Mock()
+    with patch("subprocess.Popen", side_effect=[refused, worked]) as popen, \
+         patch("subprocess.run", return_value=update_process()):
+        result = download_video("https://www.tiktok.com/@ana/video/1234567890123456789", "TikTok",
+                                tmp_path, notice=notice)
+    assert result == output
+    assert popen.call_count == 2
+    assert [call.args[0] for call in notice.call_args_list] == [
+        "O download falhou. Verificando se há atualização do motor de download...",
+        "Motor de download atualizado. Tentando baixar novamente...",
+    ]
+
+
+def test_refused_download_with_an_up_to_date_engine_says_so_in_the_error(engine, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    notice = Mock()
+    with patch("subprocess.Popen", return_value=audio_process("ERROR: Unsupported URL", returncode=1)) as popen, \
+         patch("subprocess.run", return_value=update_process("yt-dlp is up to date (stable@2026.12.10)")):
+        with pytest.raises(VideoDownloadError, match="já está na versão mais recente"):
+            download_video("https://www.tiktok.com/@ana/video/1234567890123456789", "TikTok",
+                           tmp_path, notice=notice)
+    assert popen.call_count == 1
+    notice.assert_called_once()
+
+
+def test_refused_download_when_the_update_fails_tells_the_user(engine, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    with patch("subprocess.Popen", return_value=audio_process("ERROR: Unsupported URL", returncode=1)), \
+         patch("subprocess.run", return_value=update_process("sem internet", returncode=1)):
+        with pytest.raises(VideoDownloadError, match="Não foi possível atualizar o motor"):
+            download_video("https://www.tiktok.com/@ana/video/1234567890123456789", "TikTok", tmp_path,
+                           notice=Mock())
+
+
+def test_engine_is_checked_again_only_after_a_pause_when_downloads_keep_failing(engine, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    with patch("subprocess.Popen", side_effect=lambda *a, **k: audio_process("ERROR: x", returncode=1)), \
+         patch("subprocess.run", return_value=update_process("yt-dlp is up to date")) as run:
+        for _ in range(3):
+            with pytest.raises(VideoDownloadError):
+                download_video("https://www.tiktok.com/@ana/video/1234567890123456789", "TikTok", tmp_path,
+                               notice=Mock())
+    assert run.call_count == 1
+
+
+def test_missing_file_errors_do_not_trigger_an_engine_update(engine, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    with patch("subprocess.Popen", return_value=audio_process("[download] 100%")), \
+         patch("subprocess.run") as run:
+        with pytest.raises(VideoDownloadError, match="sem gerar o arquivo"):
+            download_video("https://www.tiktok.com/@ana/video/1234567890123456789", "TikTok", tmp_path,
+                           notice=Mock())
+    run.assert_not_called()
+
+
+def test_settings_saved_from_two_threads_keep_both_values(tmp_path):
+    import threading
+    keys = [f"key{index}" for index in range(20)]
+    threads = [threading.Thread(target=video_download.save_download_settings, args=({key: True},),
+                                kwargs={"local_app_data": tmp_path}) for key in keys]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert set(keys) <= set(saved_settings(tmp_path))
+
+
+def test_engine_update_messages_are_spoken_not_only_shown():
+    frame = Mock(_closing_app=False)
+    with patch("ui.download_controls.wx.CallAfter", side_effect=lambda callback, *args: callback(*args)):
+        DownloadControlsMixin._download_say(frame, "Motor de download atualizado.")
+    frame._download_spoken.assert_called_once_with("Motor de download atualizado.")
+    DownloadControlsMixin._download_spoken(frame, "Motor de download atualizado.")
+    frame.status.assert_called_once_with("Motor de download atualizado.")

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from ui.webview_client import ACTIONS, INSTAGRAM_UNAVAILABLE_SCRIPT, WebViewClient
+from ui.webview_client import ACTIONS, INSTAGRAM_UNAVAILABLE_SCRIPT, WebViewClient, is_tiktok_live_url
 
 
 def make_client(platform='TikTok'):
@@ -124,7 +124,7 @@ def test_key_message_is_ignored_outside_navigation_commands(action):
     key_press.assert_not_called()
 
 
-@pytest.mark.parametrize('action, limit', [('comments', 4), ('toggle_like', 4), ('post_comment', 7)])
+@pytest.mark.parametrize('action, limit', [('comments', 11), ('toggle_like', 4), ('post_comment', 8)])
 def test_clicks_of_one_command_are_limited(action, limit):
     client = make_client()
     client.view.GetClientSize.return_value = (800, 600)
@@ -206,7 +206,110 @@ def test_second_failed_result_navigation_reports_the_platform_error():
 
     client._error(event)
 
+    client.on_error.assert_called_once_with(
+        'O TikTok continua recusando abrir este vídeo. Isso costuma passar em um minuto; '
+        'tente de novo depois ou abra outro.')
+
+
+def test_second_failed_page_navigation_reports_the_generic_error():
+    client = make_client('Instagram')
+    client.navigate('https://www.instagram.com/reel/ABC123/')
+    client._retry_attempted = True
+    event = Mock()
+    event.GetTarget.return_value = ''
+
+    client._error(event)
+
     client.on_error.assert_called_once_with('A plataforma recusou carregar esta página. Tente outro resultado ou recarregue.')
+
+
+@pytest.mark.parametrize(('platform', 'url', 'delay', 'notice'), [
+    # TikTok refuses its video pages for tens of seconds: an immediate retry would land inside it.
+    ('TikTok', 'https://www.tiktok.com/@ana/video/123', 20000, True),
+    ('TikTok', 'https://www.tiktok.com/@ana', 1200, False),
+    ('Instagram', 'https://www.instagram.com/reel/ABC123/', 1200, False),
+])
+def test_a_refused_tiktok_video_is_retried_after_the_refusal_passes(platform, url, delay, notice):
+    client = make_client(platform)
+    client.on_notice = Mock()
+    client.navigate(url)
+    event = Mock()
+    event.GetTarget.return_value = ''
+
+    with patch('ui.webview_client.wx.CallLater') as later:
+        client._error(event)
+
+    assert later.call_args.args[0] == delay
+    if notice:
+        client.on_notice.assert_called_once_with('O TikTok recusou abrir o vídeo agora. Tentando de novo em 20 segundos.')
+    else:
+        client.on_notice.assert_not_called()
+
+
+def ready_tiktok(url='https://www.tiktok.com/foryou'):
+    client = make_client()
+    client.view.GetCurrentURL.return_value = url
+    client.ready = True
+    return client
+
+
+def test_a_video_opens_inside_the_loaded_page_without_loading_its_address():
+    client = ready_tiktok()
+    after_load = Mock()
+    url = 'https://www.tiktok.com/@ana/video/123'
+    with patch('ui.webview_client.wx.CallLater'), patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client.open_video(url, after_load)
+        assert '"open_video", "https://www.tiktok.com/@ana/video/123"' in evaluate.call_args.args[1]
+        evaluate.call_args.args[2]({'ok': True, 'opened': True}, None)
+    after_load.assert_called_once_with()
+    client.view.LoadURL.assert_not_called()
+
+
+@pytest.mark.parametrize('answer', [{'ok': True, 'opened': False}, {'ok': False, 'error': 'falhou'}])
+def test_a_video_the_page_did_not_draw_is_loaded_by_its_address(answer):
+    client = ready_tiktok()
+    after_load = Mock()
+    url = 'https://www.tiktok.com/@ana/video/123'
+    with patch('ui.webview_client.wx.CallLater'), patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client.open_video(url, after_load)
+        evaluate.call_args.args[2](answer, None)
+    client.view.LoadURL.assert_called_once_with(url)
+    assert client.after_load is after_load
+    after_load.assert_not_called()
+
+
+def test_a_page_not_ready_loads_the_video_address_at_once():
+    client = make_client()
+    after_load = Mock()
+    url = 'https://www.tiktok.com/@ana/video/123'
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client.open_video(url, after_load)
+    evaluate.assert_not_called()
+    client.view.LoadURL.assert_called_once_with(url)
+
+
+def test_other_networks_still_load_the_video_address():
+    client = make_client('Instagram')
+    client.ready = True
+    url = 'https://www.instagram.com/reel/ABC123/'
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client.open_video(url)
+    evaluate.assert_not_called()
+    client.view.LoadURL.assert_called_once_with(url)
+
+
+def test_a_document_that_replaces_the_page_while_opening_still_starts_the_video():
+    client = ready_tiktok()
+    after_load = Mock()
+    url = 'https://www.tiktok.com/@ana/video/123'
+    with patch('ui.webview_client.wx.CallLater'), patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client.open_video(url, after_load)
+        # TikTok itself loads the video as a new document meanwhile, which ends the command.
+        pending, client.pending = client.pending, None
+        client.generation += 1
+        pending['callback']({'ok': False, 'error': 'A página mudou.'})
+    client.view.LoadURL.assert_not_called()
+    assert client.after_load is after_load
 
 
 def test_late_load_error_does_not_cancel_a_command_on_a_ready_page():
@@ -325,6 +428,23 @@ def test_same_page_renavigation_reruns_play_silently():
     assert callback.call_args.args[0] == {'ok': False, 'ignored': True}
     assert client.after_load is post_load
     assert client._rearms == 1
+
+
+def test_profile_loaded_again_by_the_site_still_lists_its_videos():
+    # December 2026: TikTok loads a profile a second time at the same address
+    # right after it opens, while the app is already reading its videos.
+    profile = 'https://www.tiktok.com/@tvglobo'
+    client = make_client()
+    client.target_url = profile
+    client.view.GetCurrentURL.return_value = profile
+    callback, collect = Mock(), Mock()
+    client._last_after_load = collect
+    client.pending = {'callback': callback, 'timer': Mock(), 'action': 'collect_search_results'}
+    with patch('ui.webview_client.wx.CallAfter') as deferred:
+        client._navigating(navigating_event(profile))
+    deferred.call_args.args[0]()
+    assert callback.call_args.args[0] == {'ok': False, 'ignored': True}
+    assert client.after_load is collect
 
 
 def test_same_page_renavigation_during_refresh_is_silent():
@@ -553,3 +673,63 @@ def test_instagram_available_page_is_not_left():
         client._loaded(Mock())
         evaluate.call_args_list[0].args[2](False, None)
     client.view.LoadURL.assert_not_called()
+
+
+def test_position_is_read_without_occupying_the_command_queue():
+    client = make_client()
+    client.alive = client.ready = client.active = True
+    answers = []
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        assert client.read_position(answers.append) is True
+    assert client.pending is None
+    assert 'window.__accessiblePosition' in evaluate.call_args.args[1]
+    evaluate.call_args.args[2]({'position': 3, 'duration': 9}, None)
+    evaluate.call_args.args[2](None, 'falhou')
+    evaluate.call_args.args[2]('texto', None)
+    assert answers == [{'position': 3, 'duration': 9}, None, None]
+
+
+def test_position_is_not_read_from_a_page_that_is_not_the_active_platform():
+    client = make_client()
+    client.alive = client.ready = True
+    client.active = False
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        assert client.read_position(Mock()) is False
+    evaluate.assert_not_called()
+
+
+def test_a_position_answer_from_a_replaced_document_is_dropped():
+    client = make_client()
+    client.alive = client.ready = client.active = True
+    callback = Mock()
+    with patch('ui.webview_client.webview_native.evaluate') as evaluate:
+        client.read_position(callback)
+    client.generation += 1
+    evaluate.call_args.args[2]({'position': 3}, None)
+    callback.assert_not_called()
+
+
+@pytest.mark.parametrize('url, live', [
+    ('https://www.tiktok.com/@ana/live', True), ('https://www.tiktok.com/@ana/live/?x=1', True),
+    ('https://live.tiktok.com/@ana', True), ('https://www.tiktok.com/live', True),
+    ('https://www.tiktok.com/@ana/video/1', False), ('https://www.tiktok.com/foryou', False),
+    ('https://www.tiktok.com/@live', False), ('https://www.tiktok.com/@ana/livestream', False),
+    ('https://example.com/@ana/live', False), ('', False), (None, False),
+])
+def test_a_live_is_recognized_by_the_page_address(url, live):
+    assert is_tiktok_live_url(url) is live
+
+
+@pytest.mark.parametrize('active, reloaded', [(True, True), (False, False)])
+def test_a_refused_video_is_retried_only_while_its_page_is_still_wanted(active, reloaded):
+    client = make_client('TikTok')
+    client.on_notice = Mock()
+    client.navigate('https://www.tiktok.com/@ana/video/123')
+    client.view.LoadURL.reset_mock()
+    event = Mock()
+    event.GetTarget.return_value = ''
+    with patch('ui.webview_client.wx.CallLater') as later:
+        client._error(event)
+    client.active = active  # Esc back to the list makes the page inactive
+    later.call_args.args[1]()
+    assert client.view.LoadURL.called is reloaded

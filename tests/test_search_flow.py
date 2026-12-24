@@ -96,18 +96,19 @@ def test_result_player_list_and_feed_round_trip(platform):
     MainFrame.open_result(frame)
     assert frame.platform_data[platform]['result_index'] == 1
     assert frame.platform_data[platform]['refresh_after_play'] is True
-    assert client.navigate.call_args.args[0] == results[1].url
-    frame.activities.SetSelection.assert_called_with(0)
-    client.navigate.call_args.args[1]()
+    assert client.open_video.call_args.args[0] == results[1].url
+    # The Player page (or the hidden one standing for it) is shown by focus_controls.
+    assert frame.focus_controls.call_count == 1
+    client.open_video.call_args.args[1]()
     frame.dispatch.assert_called_with('play')
     MainFrame.return_to_results(frame)
     client.set_active.assert_called_with(False)
-    frame.activities.SetSelection.assert_called_with(2)
+    frame._show_list_screen.assert_called_with(None)
     frame.results_list.SetFocus.assert_called_once()
     MainFrame.home(frame)
     client.set_active.assert_called_with(True)
     client.navigate.assert_called_with(PLATFORM_URLS[platform])
-    frame.activities.SetSelection.assert_called_with(0)
+    assert frame.focus_controls.call_count == 2
     assert frame.platform_data[platform]['result_index'] == 1
 
 
@@ -148,24 +149,21 @@ def test_more_search_results_are_appended_without_reordering_existing_items():
     ('Instagram', 'https://www.instagram.com/explore/search/keyword/?q=gatos'),
     ('YouTube', 'https://www.youtube.com/results?search_query=gatos&sp=EgIYAQ%253D%253D'),
 ])
-def test_load_more_returns_to_saved_query_and_collects_an_additional_batch(platform, search_url):
+def test_load_more_reads_another_batch_of_the_saved_query(platform, search_url):
     first = SearchResult('https://example.com/1', 'creator', 'Primeiro')
     frame = mock_frame()
     frame._active_name = platform
-    frame.platform_data = {platform: {
-        'results': (first,), 'is_list_mode': True,
-        'search_url': search_url,
-    }}
+    frame.platform_data = {platform: {'results': (first,), 'is_list_mode': True, 'search_url': search_url}}
     client = Mock(pending=None)
     frame.clients = {platform: client}
+    # The page of the last search was closed: a new one starts after the list.
+    frame._library_worker = None
 
     MainFrame.load_more_results(frame)
 
     assert frame.platform_data[platform]['results'] == (first,)
-    assert frame.platform_data[platform]['is_list_mode'] is False
-    assert client.navigate.call_args.args[0] == search_url
-    client.navigate.call_args.args[1]()
-    frame.dispatch.assert_called_once_with('collect_search_results', {'mode': 'more'})
+    frame._start_search_worker.assert_called_once_with(platform, search_url, 151, 1)
+    client.navigate.assert_not_called()
     frame._set_search_loading.assert_called_once_with(True)
 
 
@@ -250,21 +248,55 @@ def test_escape_returns_to_feed_from_search_tab():
     ('Instagram', 'https://www.instagram.com/user/reels/'),
     ('YouTube', 'https://www.youtube.com/@user/shorts'),
 ])
-def test_open_profile_navigates_and_triggers_collection(platform, profile_url):
+def test_open_profile_lists_its_videos_on_a_hidden_page_without_playing_one(platform, profile_url):
     frame = mock_frame()
     frame._active_name = platform
-    frame.platform_data = {platform: {'profile_url': profile_url}}
+    frame.platform_data = {platform: {'profile_url': profile_url, 'library': 'liked', 'player_tab': 'liked'}}
     client = Mock(pending=False)
     frame.clients = {platform: client}
     frame.current.return_value = True
-    
+
     MainFrame.dispatch(frame, 'open_profile')
-    client.navigate.assert_called_once()
-    assert client.navigate.call_args.args[0] == profile_url
-    client.navigate.call_args.args[1]()
-    frame.dispatch.assert_called_once_with('collect_search_results', 'profile')
+
+    # Read like a search: the player page stays where it was and nothing opens by itself.
+    client.navigate.assert_not_called()
+    client.set_active.assert_called_once_with(False)
+    frame._start_search_worker.assert_called_once_with(platform, profile_url)
+    frame._show_list_screen.assert_called_once_with()
+    frame.results_list.SetFocus.assert_called_once_with()
     frame._set_search_loading.assert_called_once_with(True)
-    assert frame.platform_data[platform]['opening_profile'] is True
+    frame.open_result.assert_not_called()
+    data = frame.platform_data[platform]
+    assert data['profile_list'] is True
+    assert data['search_url'] == profile_url
+    assert data['is_list_mode'] is False
+    assert 'library' not in data and 'player_tab' not in data
+
+
+def test_open_profile_reads_the_visible_page_when_no_hidden_one_opens():
+    frame = mock_frame()
+    frame._active_name = 'TikTok'
+    frame.platform_data = {'TikTok': {'profile_url': 'https://www.tiktok.com/@user'}}
+    frame.clients = {'TikTok': Mock(pending=False)}
+    frame.current.return_value = True
+    frame._start_search_worker.return_value = False
+
+    MainFrame.dispatch(frame, 'open_profile')
+
+    frame._search_on_page.assert_called_once_with('TikTok', 'https://www.tiktok.com/@user')
+
+
+def test_a_profile_read_on_the_visible_page_scrolls_its_whole_grid():
+    frame = mock_frame()
+    frame._active_name = 'TikTok'
+    frame.platform_data = {'TikTok': {'profile_list': True}}
+    client = Mock()
+    frame.clients = {'TikTok': client}
+
+    MainFrame._search_on_page(frame, 'TikTok', 'https://www.tiktok.com/@user')
+    client.navigate.call_args.args[1]()
+
+    frame.dispatch.assert_called_once_with('collect_search_results', 'profile')
 
 
 def test_follow_verification_uses_auxiliary_page_without_touching_player():
@@ -304,14 +336,33 @@ def test_verified_state_retries_the_feed_click():
     worker = Mock()
     client = Mock(pending=None)
     frame.clients = {'TikTok': client}
-    frame.platform_data = {'TikTok': {'follow_verification': {
+    frame.platform_data = {'TikTok': {'link': 'https://www.tiktok.com/@ana/video/1', 'follow_verification': {
         'toggle': True, 'author': '@ana', 'worker': worker, 'read_for_feed_click': True,
+        'link': 'https://www.tiktok.com/@ana/video/1', 'profile_url': 'https://www.tiktok.com/@ana',
     }}}
 
     MainFrame._finish_tiktok_follow_verification(frame, {'ok': True, 'state': False})
 
     client.execute.assert_called_once()
-    assert client.execute.call_args.args[:2] == ('toggle_follow', {'known_follow_state': False})
+    assert client.execute.call_args.args[:2] == ('toggle_follow', {
+        'known_follow_state': False, 'profile_url': 'https://www.tiktok.com/@ana'})
+
+
+def test_a_state_read_for_another_video_does_not_click():
+    frame = mock_frame()
+    frame._closing_app = False
+    client = Mock(pending=None)
+    frame.clients = {'TikTok': client}
+    frame.platform_data = {'TikTok': {'link': 'https://www.tiktok.com/@bia/video/2', 'follow_verification': {
+        'toggle': True, 'author': '@ana', 'worker': Mock(), 'read_for_feed_click': True,
+        'link': 'https://www.tiktok.com/@ana/video/1', 'profile_url': 'https://www.tiktok.com/@ana',
+    }}}
+
+    MainFrame._finish_tiktok_follow_verification(frame, {'ok': True, 'state': False})
+
+    client.execute.assert_not_called()
+    frame.status.assert_called_once_with('O vídeo mudou. Escolha Seguir de novo no vídeo atual.')
+    assert 'following' not in frame.platform_data['TikTok']
 
 
 def test_profile_follow_announces_that_the_change_is_in_progress():
@@ -329,6 +380,22 @@ def test_profile_follow_announces_that_the_change_is_in_progress():
     MainFrame._result(frame, 'TikTok', 'toggle_follow', None, result)
 
     frame.status.assert_called_once_with('Um momento, alterando o seguimento de @ana.')
+
+
+def test_the_click_after_the_profile_read_is_not_announced_twice_and_forgets_the_old_state():
+    frame = Mock()
+    frame._active_name = 'TikTok'
+    frame._closing_app = False
+    frame.platform_data = {'TikTok': {'following': False}}
+    frame._restore_fields = Mock()
+    frame._start_tiktok_follow_verification.return_value = True
+    result = {'ok': True, 'author': '@ana', 'profile_url': 'https://www.tiktok.com/@ana',
+              'follow_click_sent': True, 'expected_state': True, 'follow_continued': True}
+
+    MainFrame._result(frame, 'TikTok', 'toggle_follow', None, result)
+
+    frame.status.assert_not_called()
+    assert 'following' not in frame.platform_data['TikTok']
 
 
 def test_tiktok_follow_shortcut_stays_in_player():
@@ -433,6 +500,22 @@ def test_follow_status_reports_the_verified_state():
     frame.status.assert_called_once_with('Você segue @ana.')
 
 
+@pytest.mark.parametrize('link, remembered', [('https://www.tiktok.com/@ana/video/1', True),
+                                              ('https://www.tiktok.com/@bia/video/2', False)])
+def test_a_confirmed_follow_state_names_the_menu_item_of_that_video_only(link, remembered):
+    frame = mock_frame()
+    frame._closing_app = False
+    frame.platform_data = {'TikTok': {'link': link, 'follow_verification': {
+        'toggle': True, 'expected_state': False, 'author': '@ana', 'worker': Mock(),
+        'link': 'https://www.tiktok.com/@ana/video/1',
+    }}}
+    MainFrame._finish_tiktok_follow_verification(frame, {'ok': True, 'state': False})
+    frame.status.assert_called_once_with('Você deixou de seguir @ana.')
+    assert ('following' in frame.platform_data['TikTok']) is remembered
+    if remembered:
+        assert frame.platform_data['TikTok']['following'] is False
+
+
 def test_visible_follow_click_is_not_success_when_profile_disagrees():
     frame = mock_frame()
     frame._closing_app = False
@@ -444,7 +527,7 @@ def test_visible_follow_click_is_not_success_when_profile_disagrees():
 
 
 @pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
-def test_profile_collection_opens_pinned_or_newest_video_as_the_first_list_item(platform):
+def test_profile_collection_opens_the_list_in_the_profile_order_without_playing(platform):
     url_map = {
         'TikTok': ('https://www.tiktok.com/@user/video/1', 'https://www.tiktok.com/@user/video/2'),
         'Instagram': ('https://www.instagram.com/reel/1/', 'https://www.instagram.com/reel/2/'),
@@ -455,23 +538,40 @@ def test_profile_collection_opens_pinned_or_newest_video_as_the_first_list_item(
     frame = Mock()
     frame._active_name = platform
     frame._results = (first, second)
-    frame.platform_data = {platform: {'opening_profile': True, 'results': ()}}
+    frame.platform_data = {platform: {'profile_list': True, 'results': ()}}
     frame.clients = {platform: Mock()}
 
-    MainFrame._result(frame, platform, 'collect_search_results', None, {
-        'ok': True,
-        'results': [
-            {'url': first.url, 'author': first.author, 'description': first.description},
-            {'url': second.url, 'author': second.author, 'description': second.description},
-        ],
-    })
+    with patch('ui.app_frame.play_sound'):
+        MainFrame._result(frame, platform, 'collect_search_results', None, {
+            'ok': True,
+            'results': [
+                {'url': first.url, 'author': first.author, 'description': first.description},
+                {'url': second.url, 'author': second.author, 'description': second.description},
+            ],
+        })
 
     assert frame.platform_data[platform]['results'] == (first, second)
-    assert frame.platform_data[platform]['result_index'] == 0
-    assert frame.platform_data[platform]['is_list_mode'] is True
-    assert 'opening_profile' not in frame.platform_data[platform]
-    frame.results_list.SetSelection.assert_called_once_with(0)
-    frame.open_result.assert_called_once()
+    assert frame.platform_data[platform].get('is_list_mode') is not True
+    frame.open_result.assert_not_called()
+    frame._show_list_screen.assert_called_once_with()
+    frame.results_list.SetFocus.assert_called_once_with()
+    frame.status.assert_called_once_with(
+        'Vídeos do perfil carregados. 2 vídeos. Use as setas para escolher e Enter para abrir.')
+
+
+def test_an_empty_profile_says_so_and_keeps_the_page_for_a_login():
+    frame = Mock()
+    frame._active_name = 'TikTok'
+    frame._results = ()
+    frame.platform_data = {'TikTok': {'profile_list': True, 'results': ()}}
+    frame.clients = {'TikTok': Mock()}
+
+    MainFrame._result(frame, 'TikTok', 'collect_search_results', None, {'ok': True, 'results': []})
+
+    frame.clients['TikTok'].set_active.assert_not_called()
+    frame._focus_query.assert_called_once_with()
+    frame.status.assert_called_once_with(
+        'Nenhum vídeo foi encontrado neste perfil. Verifique se a plataforma pede login (F6).')
 
 
 def test_instagram_fallback_queries_prefer_shorter_meaningful_terms():
@@ -503,7 +603,7 @@ def test_youtube_search_uses_the_shorts_only_filter():
 
     MainFrame.search(frame)
 
-    url = frame.clients['YouTube'].navigate.call_args.args[0]
+    url = frame._start_search_worker.call_args.args[1]
     assert url == 'https://www.youtube.com/results?search_query=curiosidade+hist%C3%B3rica&sp=EgIYAQ%253D%253D'
 
 
@@ -517,31 +617,40 @@ def test_kwai_search_opens_the_discover_page_for_the_query():
 
     MainFrame.search(frame)
 
-    url = frame.clients['Kwai'].navigate.call_args.args[0]
+    url = frame._start_search_worker.call_args.args[1]
     assert url == 'https://www.kwai.com/discover/p%C3%A3o%20de%20queijo%2Ff%C3%A1cil'
     assert frame.platform_data['Kwai']['search_url'] == url
 
 
 @pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube', 'Kwai'])
-def test_new_search_clears_a_stale_profile_opening_state(platform):
+def test_new_search_is_no_longer_a_profile_list(platform):
     frame = mock_frame()
     frame._active_name = platform
     frame.query_field.GetValue.return_value = 'gatos'
     frame.current.return_value = True
     frame.clients = {platform: Mock(pending=None)}
-    frame.platform_data = {platform: {'opening_profile': True}}
+    frame.platform_data = {platform: {'profile_list': True}}
 
     MainFrame.search(frame)
 
-    assert 'opening_profile' not in frame.platform_data[platform]
+    assert 'profile_list' not in frame.platform_data[platform]
 
 
 @pytest.mark.parametrize('platform', ['TikTok', 'Instagram', 'YouTube'])
-def test_platform_error_clears_profile_opening_state(platform):
+def test_platform_error_forgets_a_profile_that_listed_nothing(platform):
     frame = Mock(_active_name=platform)
-    frame.platform_data = {platform: {'opening_profile': True}}
+    frame.platform_data = {platform: {'profile_list': True}}
 
     MainFrame._platform_error(frame, platform, 'falhou')
 
-    assert 'opening_profile' not in frame.platform_data[platform]
+    assert 'profile_list' not in frame.platform_data[platform]
+
+
+def test_platform_error_on_a_video_keeps_the_profile_list_it_came_from():
+    frame = Mock(_active_name='TikTok')
+    frame.platform_data = {'TikTok': {'profile_list': True, 'results': (Mock(),)}}
+
+    MainFrame._platform_error(frame, 'TikTok', 'falhou')
+
+    assert frame.platform_data['TikTok']['profile_list'] is True
 
