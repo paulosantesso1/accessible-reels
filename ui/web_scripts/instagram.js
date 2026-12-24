@@ -485,6 +485,40 @@
     const same = row => cleanCommentText(row.text) === wanted;
     return rows.find(row => row.id === identifier && same(row)) || rows.find(same) || null;
   }
+  // Brings the end of the list into view, where Instagram loads more comments.
+  function scrollCommentList(dialog) {
+    // The last comment first: shown after the end, it would pull the list back
+    // from the space below it, which must be in view for more to load.
+    const times = dialog.querySelectorAll("time");
+    if (times.length) {
+      try { times[times.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+    }
+    const container = commentScrollContainer(dialog);
+    if (container && container.scrollHeight > container.clientHeight) {
+      container.scrollTop = container.scrollHeight;
+      container.dispatchEvent(new Event('scroll', {bubbles: true}));
+    }
+    for (const el of dialog.querySelectorAll("div, ul, section")) {
+      if (el.scrollHeight > el.clientHeight + 20) {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll', {bubbles: true}));
+      }
+    }
+  }
+  // Reopened comments start again from the first ones, so a comment further
+  // down only shows up after scrolling the list as when it was read.
+  async function findCommentScrolling(dialog, find) {
+    let known = 0, stale = 0;
+    for (const deadline = Date.now() + 18000; ; ) {
+      const rows = commentRows(dialog);
+      const found = find(rows);
+      stale = rows.length > known ? 0 : stale + 1;
+      known = Math.max(known, rows.length);
+      if (found || stale >= 6 || Date.now() >= deadline) return found || null;
+      scrollCommentList(dialog);
+      await sleep(500);
+    }
+  }
   async function closeComments() {
     const dialog = commentDialog();
     if (dialog) {
@@ -557,6 +591,8 @@
     commentsVideo = {video, source: video.currentSrc, link: snapshot().link};
     const waitDeadline = Date.now() + 5000;
     while (Date.now() < waitDeadline) {
+      // The first panel is a placeholder that Instagram soon replaces with the real one.
+      dialog = commentDialog() || dialog;
       if (commentRows(dialog).length > 0) break;
       const text = dialog.innerText || "";
       if (/nenhum coment|no comments|seja o primeiro|be the first/i.test(text)) break;
@@ -566,8 +602,54 @@
     }
     return dialog;
   }
+  // The field starts as an <input> and becomes a contenteditable once it has the
+  // focus or a reply starts, so it is looked up again instead of being kept.
+  function commentField(dialog) {
+    return [...dialog.querySelectorAll("input, textarea, [contenteditable=true]")].find(el => visible(el) &&
+      /coment|comment/i.test(el.placeholder || el.getAttribute("aria-label") || el.getAttribute("aria-placeholder") || "")) || null;
+  }
+  function fieldText(field) {
+    return String((field?.isContentEditable ? field.innerText : field?.value) || "").replace(/\u00a0/g, " ");
+  }
+  // Instagram puts back a mention erased from its editor, and keeps it when the
+  // comments are reopened: only the button beside "Respondendo a" cancels the reply.
+  async function clearMention(dialog, field) {
+    if (field.isContentEditable) {
+      const notice = [...dialog.querySelectorAll("*")].find(el => !el.childElementCount && visible(el) &&
+        /^(respondendo a|replying to)\b/i.test(clean(el.textContent)));
+      for (let area = notice?.parentElement; area && area !== dialog; area = area.parentElement) {
+        const cancel = buttonNamed(area, /^(fechar|close|cancelar|cancel)\b/i);
+        if (cancel) return click(cancel);
+      }
+      return;
+    }
+    const prototype = field.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(field, "");
+    field.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "deleteContentBackward"}));
+  }
+  // Clicks the field and returns the one left in its place, focused and with the caret at the end.
+  async function enterCommentField(dialog) {
+    await click(commentField(dialog));
+    let field = commentField(dialog);
+    for (let steady = 0; steady < 4; ) {
+      await sleep(100);
+      const current = commentField(dialog);
+      steady = current && current === field ? steady + 1 : 0;
+      field = current;
+      if (!dialog.isConnected) break;
+    }
+    if (!field) throw new Error("Não foi possível localizar o campo de comentário.");
+    field.focus();
+    if (field.isContentEditable) {
+      getSelection().selectAllChildren(field);
+      getSelection().collapseToEnd();
+    } else {
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
+    return field;
+  }
   async function replyToComment(dialog, identifier, text) {
-    const target = findCommentRow(commentRows(dialog), String(identifier || ""), text);
+    const target = await findCommentScrolling(dialog, rows => findCommentRow(rows, String(identifier || ""), text));
     if (!target) throw new Error("O comentário selecionado não está mais disponível.");
     const element = document.querySelector(`[data-accessible-reels-comment-id="${CSS.escape(target.id)}"]`);
     let reply = buttonNamed(element, /^(responder|reply)\b/i);
@@ -925,7 +1007,6 @@
         // Read before opening, while the counter is beside Comentar.
         const count = commentDialog() ? null : shownCommentCount(commentButton(video));
         const dialog = await openComments(video);
-        const container = commentScrollContainer(dialog);
         const accumulated = mergeCommentRows([], commentRows(dialog));
         let lastCount = accumulated.length;
         let staleCount = 0;
@@ -946,20 +1027,7 @@
             try { await click(moreBtn); } catch (_) {}
             await sleep(600);
           }
-          if (container && container.scrollHeight > container.clientHeight) {
-            container.scrollTop = container.scrollHeight;
-            container.dispatchEvent(new Event('scroll', {bubbles: true}));
-          }
-          for (const el of dialog.querySelectorAll("div, ul, section")) {
-            if (el.scrollHeight > el.clientHeight + 20) {
-              el.scrollTop = el.scrollHeight;
-              el.dispatchEvent(new Event('scroll', {bubbles: true}));
-            }
-          }
-          const times = dialog.querySelectorAll("time");
-          if (times.length) {
-            try { times[times.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
-          }
+          scrollCommentList(dialog);
           await sleep(500);
           mergeCommentRows(accumulated, commentRows(dialog));
           if (accumulated.length > lastCount) {
@@ -992,14 +1060,12 @@
         const sameReel = () => commentsVideo && commentsVideo.video === activeVideo() &&
           commentsVideo.source === video.currentSrc && commentsVideo.link === snapshot().link;
         if (!sameReel()) throw new Error("O Reel mudou. O comentário não foi enviado.");
-        const editor = [...dialog.querySelectorAll('input[placeholder],textarea[placeholder],input,textarea')]
-          .find(el => visible(el) && /coment|comment/i.test(el.placeholder || el.getAttribute("aria-label") || ""));
-        if (!editor) throw new Error("Não foi possível localizar o campo de comentário.");
+        await waitFor(() => commentField(dialog), "Não foi possível localizar o campo de comentário.", 2000);
         // Responder fills the field with "@author " shortly after the click.
         if (replyTo) {
-          for (const limit = Date.now() + 2500; Date.now() < limit && !editor.value; ) await sleep(100);
+          for (const limit = Date.now() + 2500; Date.now() < limit && !fieldText(commentField(dialog)).trim(); ) await sleep(100);
         }
-        let prefix = (editor.value || "").replace(/\u00a0/g, " ");
+        let prefix = fieldText(commentField(dialog));
         if (prefix.trim() && !(replyTo && /^@[\w.]+\s*$/.test(prefix))) {
           throw new Error("Há um comentário não enviado no navegador. Revise-o antes de publicar pela interface.");
         }
@@ -1009,17 +1075,11 @@
           throw new Error("A caixa de resposta do Instagram não abriu. Nada foi enviado.");
         }
         if (replyTo && prefix) {
+          leftoverMention = {dialog, prefix};
           if (!prefix.endsWith(" ")) prefix += " ";
-          leftoverMention = {editor, prefix: editor.value};
         }
-        // Ensure the editor has DOM focus before and after the trusted click,
-        // so DevTools Input.insertText targets this element.
-        editor.focus();
-        await click(editor);
-        editor.focus();
-        // Type after the mention; place caret at the end of current content.
-        const currentLen = editor.value.length;
-        editor.setSelectionRange(currentLen, currentLen);
+        // DevTools Input.insertText types in the focused element, after the mention.
+        await enterCommentField(dialog);
         const typed = await transport.runtime.sendMessage({type: "accessible-reels-trusted-text", text});
         if (!typed?.ok) throw new Error(typed?.error || "Não foi possível digitar o comentário.");
 
@@ -1027,7 +1087,7 @@
         const cleanText = norm(text);
         const cleanPrefix = norm(prefix);
         const textAccepted = () => {
-          const current = norm(editor.value);
+          const current = norm(fieldText(commentField(dialog)));
           if (!current || !cleanText) return false;
           if (cleanPrefix) {
             return current === norm(`${cleanPrefix} ${cleanText}`) ||
@@ -1042,6 +1102,7 @@
           if (!button) {
             button = [...dialog.querySelectorAll("button[type='submit'], [role=button][type='submit']")].find(visible);
           }
+          const editor = commentField(dialog);
           if (!button && editor) {
             const formOrArea = editor.closest("form") || editor.parentElement;
             if (formOrArea) {
@@ -1068,8 +1129,8 @@
         };
         const before = withText();
         await click(post);
-        // A field Instagram swapped after publishing is not a field still holding the text.
-        await waitFor(() => sameReel() && !(editor.isConnected && norm(editor.value)) &&
+        // Instagram swaps the field after publishing, so the one on screen must be empty.
+        await waitFor(() => sameReel() && !norm(fieldText(commentField(commentDialog() || dialog))) &&
           withText() > before,
           "O envio não foi confirmado. Confira no Instagram antes de tentar novamente.", 8000);
         leftoverMention = null;
@@ -1078,14 +1139,15 @@
         // Only the untouched mention is removed; anything typed stays for the person to review.
         const leftover = leftoverMention;
         const norm = s => String(s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
-        if (leftover && leftover.editor.isConnected && norm(leftover.editor.value) === norm(leftover.prefix)) {
-          const prototype = leftover.editor.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-          Object.getOwnPropertyDescriptor(prototype, "value").set.call(leftover.editor, "");
-          leftover.editor.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "deleteContentBackward"}));
+        const field = leftover && commentField(leftover.dialog);
+        if (field && norm(fieldText(field)) === norm(leftover.prefix)) {
+          // The first error is the one to report.
+          try { await clearMention(leftover.dialog, field); } catch (_) {}
         }
         throw error;
       } finally {
-        await closeComments();
+        // A failed close must not turn a comment already published into an error.
+        try { await closeComments(); } catch (_) {}
       }
     }
     throw new Error("Comando desconhecido recebido pela extensão do Instagram.");

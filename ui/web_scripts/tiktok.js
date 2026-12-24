@@ -1774,13 +1774,16 @@
     }
     return {comments: [], empty: NO_COMMENTS_NOTICE.test(area) || count?.value === 0 ? "none" : "unknown"};
   }
+  function commentPanelOpen() {
+    return commentRows().length > 0 || [...document.querySelectorAll("[data-e2e=comment-input]")].some(visible);
+  }
   async function openComments(video) {
     const button = findNearVideo(COMMENT_SELECTORS);
     if (!button) throw new Error("Não foi possível localizar o botão de comentários.");
-    // Left open by a comment just published: the button would close it, and the
-    // list read again from the server would not have the new comment yet.
-    const input = document.querySelector("[data-e2e=comment-input]");
-    if (!(input && visible(input))) {
+    // Left open by a comment just published, or by the person: the button would
+    // close it, and the list read again from the server would not have the new
+    // comment yet.
+    if (!commentPanelOpen()) {
       await clickUncovered(button);
       await sleep(1200);
     }
@@ -1796,7 +1799,13 @@
       "[data-e2e*='close-icon' i], button[aria-label*='fechar' i], [role=button][aria-label*='fechar' i], " +
       "button[aria-label*='close' i], [role=button][aria-label*='close' i]"
     )].find(visible);
-    if (close) await trustedClick(close);
+    if (close) {
+      await trustedClick(close);
+    } else if (commentPanelOpen()) {
+      // The side panel has no close button: the comments button closes it.
+      const button = findNearVideo(COMMENT_SELECTORS);
+      if (button) await clickUncovered(button);
+    }
     commentsVideo = null;
   }
   // The comment to answer is the one with exactly the text the person chose. An id
@@ -1808,16 +1817,52 @@
     const same = row => cleanCommentText(row.text) === wanted;
     return rows.find(row => row.id === identifier && same(row)) || rows.find(same) || null;
   }
+  // Brings the end of the list into view, where TikTok loads more comments.
+  function scrollCommentList() {
+    // The last comment first: shown after the end, it would pull the list back
+    // from the space below it, which must be in view for more to load.
+    const items = commentElements();
+    if (items.length) {
+      try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+    }
+    const container = commentScrollContainer();
+    if (container && container.scrollHeight > container.clientHeight) {
+      container.scrollTop = container.scrollHeight;
+      container.dispatchEvent(new Event('scroll', {bubbles: true}));
+    }
+    const candidates = document.querySelectorAll(COMMENT_LIST);
+    for (const el of candidates) {
+      if (el.scrollHeight > el.clientHeight + 20) {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll', {bubbles: true}));
+      }
+    }
+  }
+  // Reopened comments start again from the first ones, so a comment further
+  // down only shows up after scrolling the list as when it was read.
+  async function findCommentScrolling(find) {
+    let known = 0, stale = 0;
+    for (const deadline = Date.now() + 18000; ; ) {
+      const found = find();
+      const count = commentRows().length;
+      stale = count > known ? 0 : stale + 1;
+      known = Math.max(known, count);
+      if (found || stale >= 6 || Date.now() >= deadline) return found || null;
+      scrollCommentList();
+      await sleep(500);
+    }
+  }
   async function replyToComment(identifier, text) {
     const searchId = String(identifier || "").trim();
-    let target = findCommentRow(commentRows(), searchId, text);
+    const find = () => findCommentRow(commentRows(), searchId, text);
+    let target = find();
     if (!target) {
       const expandButtons = replyExpanders().slice(0, REPLY_EXPANSIONS);
       if (expandButtons.length > 0) {
         for (const btn of expandButtons) await trustedClick(btn);
         await sleep(300);
-        target = findCommentRow(commentRows(), searchId, text);
       }
+      target = await findCommentScrolling(find);
     }
     if (!target) throw new Error("O comentário selecionado não está mais disponível.");
     const element = document.querySelector(`[data-accessible-reels-comment-id="${CSS.escape(target.id)}"]`);
@@ -2301,7 +2346,6 @@
       // and closing would press the close button of some other dialog.
       await openComments(video);
       try {
-        const container = commentScrollContainer();
         const accumulated = mergeCommentRows([], commentRows());
         let lastCount = accumulated.length;
         let staleCount = 0;
@@ -2309,21 +2353,7 @@
         const expanded = new WeakSet();
         const deadline = Date.now() + 18000;
         while (Date.now() < deadline && staleCount < 6) {
-          if (container && container.scrollHeight > container.clientHeight) {
-            container.scrollTop = container.scrollHeight;
-            container.dispatchEvent(new Event('scroll', {bubbles: true}));
-          }
-          const candidates = document.querySelectorAll(COMMENT_LIST);
-          for (const el of candidates) {
-            if (el.scrollHeight > el.clientHeight + 20) {
-              el.scrollTop = el.scrollHeight;
-              el.dispatchEvent(new Event('scroll', {bubbles: true}));
-            }
-          }
-          const items = commentElements();
-          if (items.length) {
-            try { items[items.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
-          }
+          scrollCommentList();
           const expanders = expansionsLeft > 0 ? replyExpanders() : [];
           for (const button of expanders.filter(item => !expanded.has(item)).slice(0, expansionsLeft)) {
             expanded.add(button);

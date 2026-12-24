@@ -313,6 +313,81 @@
         return {comments: [], empty: count?.value === 0 ? "none" : "unknown"};
     }
 
+    function commentScrollContainer() {
+        const panel = document.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+        if (!panel) return null;
+        const candidates = [
+            panel.querySelector('#contents'),
+            panel.querySelector('ytd-section-list-renderer'),
+            panel.querySelector('#content'),
+            panel
+        ];
+        for (const el of candidates) {
+            if (el && el.scrollHeight > el.clientHeight + 20) return el;
+        }
+        const thread = panel.querySelector('ytd-comment-thread-renderer, ytd-comment-renderer');
+        for (let p = thread?.parentElement; p && p !== document.body; p = p.parentElement) {
+            if (p.scrollHeight > p.clientHeight + 20) return p;
+        }
+        return panel;
+    }
+
+    // Brings the end of the list into view, where YouTube loads more comments.
+    function scrollCommentList() {
+        const container = commentScrollContainer();
+        if (container && container.scrollHeight > container.clientHeight) {
+            container.scrollTop = container.scrollHeight;
+            container.dispatchEvent(new Event('scroll', {bubbles: true}));
+        }
+        const panel = document.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+        if (panel) {
+            for (const el of panel.querySelectorAll('#contents, ytd-section-list-renderer, #content')) {
+                if (el.scrollHeight > el.clientHeight + 20) {
+                    el.scrollTop = el.scrollHeight;
+                    el.dispatchEvent(new Event('scroll', {bubbles: true}));
+                }
+            }
+        }
+        const currentThreads = document.querySelectorAll('ytd-comment-thread-renderer, ytd-comment-renderer');
+        if (currentThreads.length) {
+            try { currentThreads[currentThreads.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+        }
+        // Each conversation has a hidden continuation of its own, before the list's
+        // in the document; only the list's one, once in view, loads more comments.
+        const continuation = [...(panel || document).querySelectorAll('ytd-continuation-item-renderer')]
+            .find(item => visible(item) && !item.closest('ytd-comment-thread-renderer'));
+        if (continuation) {
+            try { continuation.scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
+        }
+        return continuation;
+    }
+
+    // Reopened comments start again from the first ones, so a comment further
+    // down only shows up after scrolling the list as when it was read.
+    async function findCommentScrolling(find, count) {
+        let known = count(), stale = 0;
+        for (const deadline = Date.now() + 18000; ; ) {
+            const found = find();
+            if (found || stale >= 6 || Date.now() >= deadline) return found || null;
+            scrollCommentList();
+            await sleep(500);
+            stale = count() > known ? 0 : stale + 1;
+            known = Math.max(known, count());
+        }
+    }
+
+    // Looks only inside the open panel: the player comes first in the document and
+    // keeps hidden buttons also named "Fechar", which would take the click instead.
+    function closeCommentPanel() {
+        for (const panel of document.querySelectorAll(
+            'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]')) {
+            const close = [...panel.querySelectorAll('#visibility-button button')].find(visible) ||
+                [...panel.querySelectorAll('button[aria-label], [role="button"][aria-label]')].find(element =>
+                    visible(element) && /^(fechar|close)\b/i.test(element.getAttribute("aria-label")));
+            if (close) close.click();
+        }
+    }
+
     async function postComment(argument) {
         const text = cleanText(argument?.text);
         if (!text) throw new Error("Digite um comentário antes de publicar.");
@@ -344,11 +419,14 @@
                 // Exactly the "author: text" the list showed. YouTube reuses the comment
                 // elements for other comments, so the id only counts with the same text.
                 const same = item => !isThreadHead(item) && cleanCommentText(commentText(item)) === replyText;
-                const comment = await waitFor(() => {
+                const unavailable = "O comentário selecionado não está mais disponível.";
+                await waitFor(() => threads().length, unavailable, 4000);
+                const comment = await findCommentScrolling(() => {
                     const items = threads();
                     return items.find(item => item.getAttribute("data-accessible-reels-comment-id") === argument.replyTo && same(item)) ||
                         items.find(same);
-                }, "O comentário selecionado não está mais disponível.", 4000);
+                }, () => threads().length);
+                if (!comment) throw new Error(unavailable);
                 let reply = [...comment.querySelectorAll(
                     '#reply-button-end button, #reply-button-end [role="button"], ' +
                     'ytd-button-renderer#reply-button-end button, ' +
@@ -434,11 +512,7 @@
                 "O envio não foi confirmado. Confira os comentários no YouTube antes de tentar novamente.", 6000);
             return {};
         } finally {
-            const close = document.querySelector(
-                'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] #visibility-button button, ' +
-                '#visibility-button button, [aria-label*="fechar" i], [aria-label*="close" i]'
-            );
-            if (close) close.click();
+            closeCommentPanel();
         }
     }
 
@@ -766,25 +840,6 @@
                     if (expandedPanel()?.querySelector(COMMENT_ELEMENTS)) break;
                 }
                 
-                const getScrollContainer = () => {
-                    const panel = document.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
-                    if (!panel) return null;
-                    const candidates = [
-                        panel.querySelector('#contents'),
-                        panel.querySelector('ytd-section-list-renderer'),
-                        panel.querySelector('#content'),
-                        panel
-                    ];
-                    for (const el of candidates) {
-                        if (el && el.scrollHeight > el.clientHeight + 20) return el;
-                    }
-                    const thread = panel.querySelector('ytd-comment-thread-renderer, ytd-comment-renderer');
-                    for (let p = thread?.parentElement; p && p !== document.body; p = p.parentElement) {
-                        if (p.scrollHeight > p.clientHeight + 20) return p;
-                    }
-                    return panel;
-                };
-
                 // Rows in the page's order. A row seen for the first time goes right after
                 // the row before it on the page, so replies opened later stay under the
                 // comment they answer, not at the end.
@@ -822,7 +877,6 @@
                 const accumulated = [];
                 extractCurrentComments(accumulated);
 
-                let container = getScrollContainer();
                 let lastCount = accumulated.length;
                 let staleCount = 0;
                 // The application accepts ten clicks for this command; the panel opens
@@ -838,28 +892,7 @@
                         try { await trustedClick(more); } catch (_) {}
                         await sleep(500);
                     }
-                    if (!container) container = getScrollContainer();
-                    if (container && container.scrollHeight > container.clientHeight) {
-                        container.scrollTop = container.scrollHeight;
-                        container.dispatchEvent(new Event('scroll', {bubbles: true}));
-                    }
-                    const panel = document.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
-                    if (panel) {
-                        for (const el of panel.querySelectorAll('#contents, ytd-section-list-renderer, #content')) {
-                            if (el.scrollHeight > el.clientHeight + 20) {
-                                el.scrollTop = el.scrollHeight;
-                                el.dispatchEvent(new Event('scroll', {bubbles: true}));
-                            }
-                        }
-                    }
-                    const currentThreads = document.querySelectorAll('ytd-comment-thread-renderer, ytd-comment-renderer');
-                    if (currentThreads.length) {
-                        try { currentThreads[currentThreads.length - 1].scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
-                    }
-                    const continuation = document.querySelector('ytd-continuation-item-renderer');
-                    if (continuation) {
-                        try { continuation.scrollIntoView({block: "end", behavior: "instant"}); } catch (_) {}
-                    }
+                    const continuation = scrollCommentList();
                     await sleep(500);
                     extractCurrentComments(accumulated);
                     if (accumulated.length > lastCount) {
@@ -876,19 +909,14 @@
 
                 return accumulated.length ? { comments: accumulated } : emptyComments(btn, count);
             } finally {
-                const closeBtn = document.querySelector(
-                    'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] #visibility-button button, ' +
-                    '#visibility-button button, [aria-label*="fechar" i], [aria-label*="close" i]'
-                );
-                if (closeBtn) closeBtn.click();
+                closeCommentPanel();
             }
         }
         else if (action === "post_comment") {
             return postComment(argument);
         }
         else if (action === "close_comments") {
-            const closeBtn = document.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] #visibility-button button, [aria-label*="fechar" i], [aria-label*="close" i]');
-            if (closeBtn) closeBtn.click();
+            closeCommentPanel();
             return {};
         }
         else if (action === "collect_search_results") {

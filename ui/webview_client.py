@@ -29,6 +29,8 @@ ACTIONS = {'next', 'previous', 'toggle', 'play', 'seek', 'author', 'description'
 # opens up to eight "Ver respostas", so the replies are listed too.
 MAX_CLICKS = 4
 MAX_CLICKS_BY_ACTION = {'post_comment': 7, 'comments': 10}
+# Reading scrolls the whole list, and a reply scrolls it again to find its comment.
+ACTION_TIMEOUT_MS = {'comments': 40000, 'post_comment': 60000}
 # Longest comment any supported network accepts; anything longer is refused before typing.
 MAX_COMMENT_LENGTH = 10000
 logger = get_logger()
@@ -534,7 +536,7 @@ class WebViewClient:
         self.pending = {'token':token, 'callback':callback, 'clicks':set(), 'action':action}
         if action == 'post_comment' and isinstance(argument, dict) and isinstance(argument.get('text'), str):
             self.pending['approved_text'] = argument['text']
-        timeout_ms = 40000 if action == 'comments' else 20000
+        timeout_ms = ACTION_TIMEOUT_MS.get(action, 20000)
         self.pending['timer'] = wx.CallLater(timeout_ms, self._timeout, token)
         arguments = json.dumps([action, argument, token, self.platform.lower()], ensure_ascii=True)
         def completed(value, error):

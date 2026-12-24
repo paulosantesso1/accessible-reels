@@ -805,3 +805,191 @@ def test_instagram_like_count_beside_comentar_is_not_taken_for_comments(page):
     }''')
     result = command(page, "comments")
     assert (result["ok"], result["empty"]) == (True, "unknown")
+
+
+def use_swapping_comment_field(page):
+    # Instagram of December 2026: the <input> is replaced by a contenteditable when
+    # it receives the focus or a reply starts, and by a new <input> after publishing.
+    page.evaluate('''() => {
+      const dialog = document.querySelector('[role=dialog]');
+      window.swapField = text => {
+        const old = dialog.querySelector('input, [contenteditable]');
+        if (old.isContentEditable) return old;
+        const field = document.createElement('div');
+        field.setAttribute('contenteditable', 'true');
+        field.setAttribute('role', 'textbox');
+        field.setAttribute('aria-label', 'Adicione um comentário...');
+        field.setAttribute('aria-placeholder', 'Adicione um comentário...');
+        field.style.cssText = 'min-height:25px; white-space:pre-wrap';
+        field.textContent = text;
+        old.replaceWith(field);
+        field.focus();
+        return field;
+      };
+      dialog.querySelector('input').addEventListener('focus', () => swapField(''));
+      const post = [...dialog.querySelectorAll('button')].find(e => e.textContent === 'Publicar');
+      post.onclick = () => {
+        const field = dialog.querySelector('[contenteditable]');
+        window.igPublished = (window.igPublished || []).concat(field.innerText);
+        const row = document.createElement('div');
+        row.append(document.createElement('time'), document.createTextNode(field.innerText));
+        dialog.append(row);
+        const input = document.createElement('input');
+        input.placeholder = 'Adicione um comentário...';
+        field.replaceWith(input);
+        dialog.querySelector('.reply-notice')?.remove();
+      };
+    }''')
+
+
+def add_swapping_reply_button(page, comment_id):
+    page.evaluate('''id => {
+      const button = document.createElement('button');
+      button.textContent = 'Responder';
+      button.onclick = () => setTimeout(() => {
+        const field = swapField('@ana ');
+        const notice = document.createElement('div');
+        notice.className = 'reply-notice';
+        notice.innerHTML = '<span>Respondendo a ana</span><div role="button"><svg aria-label="Fechar"></svg></div>';
+        notice.querySelector('[role=button]').onclick = () => { field.textContent = ''; notice.remove(); };
+        field.before(notice);
+      }, 150);
+      document.querySelector(`[data-accessible-reels-comment-id="${id}"]`).append(button);
+    }''', comment_id)
+
+
+def test_instagram_comment_follows_the_field_replaced_on_focus(page):
+    use_swapping_comment_field(page)
+    assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}
+    assert page.evaluate("window.igPublished") == ["Comentário novo"]
+
+
+def test_instagram_reply_is_typed_in_the_field_that_replaced_the_input(page):
+    use_swapping_comment_field(page)
+    target = command(page, "comments")["comments"][0]
+    add_swapping_reply_button(page, target["id"])
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": target["id"], "replyText": target["text"]})
+    assert result == {"ok": True}
+    assert page.evaluate("window.igPublished") == ["@ana Concordo"]
+
+
+def test_instagram_draft_in_the_replaced_field_is_kept(page):
+    use_swapping_comment_field(page)
+    command(page, "comments")
+    page.evaluate("swapField('Rascunho')")
+    result = command(page, "post_comment", {"text": "Comentário novo"})
+    assert result["ok"] is False
+    assert "não enviado" in result["error"]
+    assert page.locator("[role=dialog] [contenteditable]").text_content() == "Rascunho"
+    assert page.evaluate("window.igPublished") is None
+
+
+def test_instagram_failed_reply_clears_the_mention_of_the_replaced_field(page):
+    use_swapping_comment_field(page)
+    target = command(page, "comments")["comments"][0]
+    add_swapping_reply_button(page, target["id"])
+    page.evaluate('''() => {
+      const run = document.execCommand.bind(document);
+      document.execCommand = (name, ...rest) => name === 'insertText' ? false : run(name, ...rest);
+    }''')
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": target["id"], "replyText": target["text"]})
+    assert result["ok"] is False
+    assert "não aceitou o texto" in result["error"]
+    assert page.locator("[role=dialog] [contenteditable]").text_content() == ""
+    assert page.evaluate("window.igPublished") is None
+
+
+def test_instagram_reply_scrolls_to_a_comment_that_is_not_loaded_yet(page):
+    # Reopened comments show only the first ones; the others come with the scroll.
+    # The age, the likes and the replies changed since the list was read.
+    use_swapping_comment_field(page)
+    page.evaluate('''() => {
+      const dialog = document.querySelector('[role=dialog]');
+      const list = document.createElement('div');
+      list.style.cssText = 'height:20px; overflow-y:auto';
+      const rows = dialog.querySelectorAll('div');
+      rows[0].before(list);
+      list.append(...rows);
+      const add = (id, html) => {
+        const row = document.createElement('div');
+        row.id = id;
+        row.style.minHeight = '50px';
+        row.innerHTML = html;
+        list.append(row);
+      };
+      let pages = 0;
+      let loading = false;
+      list.addEventListener('scroll', () => {
+        if (loading || pages === 2 || list.scrollTop + list.clientHeight < list.scrollHeight - 5) return;
+        loading = true;
+        setTimeout(() => {
+          if (++pages === 1) for (let i = 0; i < 4; i++) add('p' + i, `<a>p${i}</a><time>3 h</time><span> Comentário ${i}</span>`);
+          else {
+            add('zoe', '<a href="/zoe/">zoe</a> <time>2 min</time> <span>Lá embaixo</span> <span>3 curtidas</span> <button>Responder</button> <button>Ver 1 resposta</button>');
+            document.querySelector('#zoe button').onclick = () => { window.igReplied = 'zoe'; swapField('@zoe '); };
+          }
+          loading = false;
+        }, 100);
+      });
+    }''')
+    result = command(page, "post_comment", {"text": "Concordo", "replyTo": "antigo",
+                                            "replyText": "zoe: Lá embaixo"})
+    assert result == {"ok": True}
+    assert page.evaluate("window.igReplied") == "zoe"
+    assert page.evaluate("window.igPublished") == ["@zoe Concordo"]
+
+
+def show_placeholder_panel_first(page):
+    # The first opening shows an empty panel for a moment, then another one takes its place.
+    page.evaluate('''() => {
+      const real = document.querySelector('[role=dialog]');
+      real.remove();
+      document.querySelector('[aria-label=Comentar]').onclick = () => {
+        const placeholder = document.createElement('div');
+        placeholder.setAttribute('role', 'dialog');
+        placeholder.textContent = 'Comentários';
+        document.body.append(placeholder);
+        setTimeout(() => { placeholder.replaceWith(real); real.style.display = 'block'; }, 400);
+      };
+    }''')
+
+
+def test_instagram_comments_are_read_from_the_panel_that_replaced_the_placeholder(page):
+    show_placeholder_panel_first(page)
+    result = command(page, "comments")
+    assert result["ok"] is True
+    assert len(result["comments"]) == 2
+
+
+def test_instagram_comment_uses_the_panel_that_replaced_the_placeholder(page):
+    show_placeholder_panel_first(page)
+    assert command(page, "post_comment", {"text": "Comentário novo"}) == {"ok": True}
+
+
+def test_instagram_comments_load_past_the_first_page(page):
+    # More comments load only while the space after the last one is in view.
+    page.evaluate('''() => {
+      const dialog = document.querySelector('[role=dialog]');
+      const list = document.createElement('div');
+      list.style.cssText = 'height:200px; overflow-y:auto';
+      const rows = dialog.querySelectorAll('div');
+      rows[0].before(list);
+      list.append(...rows);
+      const more = document.createElement('p');
+      more.style.cssText = 'height:80px; margin:16px 0 0';
+      list.append(more);
+      let pages = 0;
+      new IntersectionObserver((entries, observer) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        for (let i = 1; i <= 5; i++) {
+          const row = document.createElement('div');
+          row.style.height = '60px';
+          row.innerHTML = `<time>3 h</time><span> Comentário ${pages * 5 + i}</span>`;
+          more.before(row);
+        }
+        if (++pages === 3) { observer.disconnect(); more.remove(); }
+      }, {root: list}).observe(more);
+    }''')
+    result = command(page, "comments")
+    assert result["ok"] is True
+    assert len(result["comments"]) == 17
