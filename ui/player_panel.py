@@ -248,16 +248,22 @@ class TextAccessible(wx.Accessible):
     as the former link did. Alt+D still reads the description at any moment.
     """
 
-    def __init__(self, window, prefix):
+    def __init__(self, window, title, hint):
         super().__init__(window)
-        # What the button is and what Enter does, read before its text: the text
-        # alone ("@ana", a description) says neither. In the name, not in the
-        # description, which the screen reader may be set not to read.
-        self.prefix = prefix
+        # What the button is comes before its text and what Enter does comes after
+        # it, so the text is not held back by an instruction already known. Both in
+        # the name, not in the description, which the screen reader may be set not
+        # to read.
+        self.title = title
+        self.hint = hint
         self.name = window.GetLabelText()
 
     def GetName(self, childId):
-        return (wx.ACC_OK, f'{self.prefix}: {self.name}') if childId == 0 else (wx.ACC_NOT_IMPLEMENTED, None)
+        if childId != 0:
+            return (wx.ACC_NOT_IMPLEMENTED, None)
+        # The stop makes the voice pause before the instruction.
+        stop = '' if self.name.endswith(('.', '!', '?', '…')) else '.'
+        return (wx.ACC_OK, f'{self.title}: {self.name}{stop} {self.hint}')
 
 
 class NameAccessible(wx.Accessible):
@@ -343,7 +349,7 @@ class PlayerPanelMixin:
             control.Bind(wx.EVT_BUTTON, lambda event, c=control: self._player_invoke(c))
             return add(control, action, parent_sizer)
 
-        def text_button(parent, action, parent_sizer, prefix):
+        def text_button(parent, action, parent_sizer, title, hint):
             # The description and the author, as plain buttons named by their text.
             # A native link read some of them as blank and was announced as a link;
             # a button keeps the click (comments, the author's profile) and reads its text.
@@ -354,7 +360,7 @@ class PlayerPanelMixin:
                 user32 = ctypes.windll.user32
                 user32.SetWindowLongW(handle, -16, user32.GetWindowLongW(handle, -16) | 0x2000)
             control.Bind(wx.EVT_BUTTON, lambda event, c=control: self._player_invoke(c))
-            control.accessible = TextAccessible(control, prefix)
+            control.accessible = TextAccessible(control, title, hint)
             control.SetAccessible(control.accessible)
             # Bound after add(): wx runs the last binding first, so the name is the
             # current text before anything else handles the focus.
@@ -387,8 +393,8 @@ class PlayerPanelMixin:
         # "Vídeo" or "Reprodução" on every move between the two groups, and
         # each control's own name already tells what it does.
         video = wx.BoxSizer(wx.VERTICAL)
-        self.description_link = text_button(page, 'open_comments', video, 'Descrição, Enter abre os comentários')
-        self.author_link = text_button(page, 'open_profile', video, 'Autor, Enter abre os vídeos do perfil')
+        self.description_link = text_button(page, 'open_comments', video, 'Descrição', 'Enter abre os comentários')
+        self.author_link = text_button(page, 'open_profile', video, 'Autor', 'Enter abre os vídeos do perfil')
         sizer.Add(video, 0, wx.EXPAND | wx.ALL, 4)
         self.player_focus_target = self.description_link
 
