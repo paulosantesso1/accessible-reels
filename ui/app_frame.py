@@ -1867,12 +1867,21 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _close_platforms(self):
         """Close every platform page, leaving the app as before any was opened.
 
-        False while a download still reads from a page: closing it would cut
-        the download off.
+        False while a download still reads from a page, or a comment is being
+        published: closing it would drop the answer, and the person would not
+        know whether the comment was posted.
         """
         transfer = getattr(self, '_browser_download', None)
         if transfer is not None and not transfer.done:
             self.status('Aguarde o download terminar.')
+            return False
+        # Both have a time limit in the client, so the wait always ends.
+        waiting = {client.pending['action'] for client in self.clients.values() if client.pending}
+        if 'download_link' in waiting:
+            self.status('Aguarde o aplicativo identificar o vídeo do download.')
+            return False
+        if 'post_comment' in waiting:
+            self.status('Aguarde a confirmação do comentário antes de voltar ao menu inicial.')
             return False
         if getattr(self, '_live_chat_open', False):
             self._close_live_chat(notify=False)

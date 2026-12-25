@@ -136,7 +136,7 @@ def test_the_start_menu_shortcut_leaves_the_hidden_interface_and_keeps_the_choic
 def closable(**data):
     """A frame with TikTok open: its page, its client and what the app knows of it."""
     host = Mock(_browser_download=None, _live_chat_open=False)
-    view, client = Mock(), Mock()
+    view, client = Mock(), Mock(pending=None)
     host.views, host.clients, host.platform_data = {'TikTok': view}, {'TikTok': client}, {'TikTok': dict(data)}
     return host, view, client
 
@@ -167,6 +167,27 @@ def test_a_download_reading_from_the_page_keeps_it_open():
     client.close.assert_not_called()
     view.Destroy.assert_not_called()
     host.status.assert_called_once_with('Aguarde o download terminar.')
+
+
+@pytest.mark.parametrize('action, message', [
+    ('download_link', 'Aguarde o aplicativo identificar o vídeo do download.'),
+    ('post_comment', 'Aguarde a confirmação do comentário antes de voltar ao menu inicial.'),
+])
+def test_an_answer_still_awaited_keeps_the_page_open(action, message):
+    host, view, client = closable()
+    client.pending = {'action': action}
+    assert MainFrame._close_platforms(host) is False
+    client.close.assert_not_called()
+    view.Destroy.assert_not_called()
+    host._cancel_library.assert_not_called()
+    host.status.assert_called_once_with(message)
+
+
+def test_an_ordinary_command_does_not_keep_the_page_open():
+    host, _view, client = closable()
+    client.pending = {'action': 'info'}
+    assert MainFrame._close_platforms(host) is True
+    client.close.assert_called_once_with()
 
 
 @pytest.mark.parametrize('hidden, expected', [
