@@ -28,8 +28,8 @@ from ui.sounds import MenuSoundsMixin, play as play_sound
 from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
 from ui.video_link import parse_video_link
 from ui.shortcuts import (MEDIA_ACTIONS, SEEK_SECONDS, SHORTCUT_DEFINITIONS, accelerator_specs,
-                          action_shortcut, load_shortcut_settings, set_shortcut,
-                          shortcut_to_windows)
+                          action_shortcut, display_shortcut, load_shortcut_settings,
+                          moved_shortcuts, save_shortcut_settings, set_shortcut, shortcut_to_windows)
 from ui.nvda_announcer import speak_with_accessible_output, speak_with_nvda, raise_uia_notification
 from tiktok.search import search_url, normalize_search_results, validate_search_result_url, LIBRARY_LIMIT
 from instagram.search import normalize_reel_results, validate_reel_url
@@ -1546,8 +1546,27 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         dialog.Destroy()
 
     def _show_new_release_notes_if_needed(self):
-        if not self.IsBeingDeleted() and not has_seen_current_release():
+        if self.IsBeingDeleted():
+            return
+        if not has_seen_current_release():
             self.show_release_notes()
+        self._tell_moved_shortcuts()
+
+    def _tell_moved_shortcuts(self):
+        """Say once which new commands gave their default key up to the person's own choice."""
+        moved = moved_shortcuts()
+        if not moved:
+            return
+        lines = '\n'.join(f'{label}: {display_shortcut(key)}' for label, key in moved)
+        wx.MessageBox('Seus atalhos personalizados foram mantidos. Como o atalho padrão destes comandos '
+                      f'já estava em uso, eles receberam outro:\n\n{lines}\n\n'
+                      'Você pode trocar nas Configurações.',
+                      'Atalhos alterados', wx.OK | wx.ICON_INFORMATION, self)
+        try:
+            # Saved, the keys no longer collide and the notice does not come back.
+            save_shortcut_settings(*load_shortcut_settings())
+        except (OSError, ValueError):
+            logger.exception('Could not save the shortcuts that were moved')
 
     def show_release_notes(self, event=None):
         try:

@@ -192,26 +192,73 @@ def can_be_global(value: str) -> bool:
             or parts[-1] in _MEDIA_KEYS)
 
 
+def _free_shortcut(default: str, used: set[str]) -> str:
+    """The closest free combination to a default key that is already taken."""
+    key = normalize_shortcut(default).split("+")[-1]
+    # More combinations than there are commands, so one is always free.
+    return next(candidate
+                for name in (key, *(f"F{number}" for number in range(1, 25)))
+                for modifiers in ("Alt+Shift", "Ctrl+Shift", "Ctrl+Alt", "Ctrl+Alt+Shift")
+                if (candidate := normalize_shortcut(f"{modifiers}+{name}")) not in used)
+
+
+def _resolve_collisions(shortcuts: dict[str, str], listed: set[str]) -> dict[str, str]:
+    """Give another key to each command new to the file whose default the person already uses.
+
+    Two commands on one key would run the wrong one and keep any later change
+    from being saved. Returns only the keys that moved.
+    """
+    used = set(shortcuts.values())
+    taken = {shortcuts[action] for action in listed}
+    moved = {}
+    for action in shortcuts:
+        if action in listed:
+            continue
+        if shortcuts[action] in taken:
+            moved[action] = _free_shortcut(shortcuts[action], used)
+            used.add(moved[action])
+    return moved
+
+
+def moved_shortcuts(path: Path | None = None) -> list[tuple[str, str]]:
+    """Label and key of each new command that could not take its default."""
+    moved = _read_shortcuts(path)[2]
+    return [(item.label, moved[item.action]) for item in SHORTCUT_DEFINITIONS if item.action in moved]
+
+
 def load_shortcut_settings(path: Path | None = None) -> tuple[dict[str, str], set[str]]:
+    return _read_shortcuts(path)[:2]
+
+
+def _read_shortcuts(path: Path | None = None) -> tuple[dict[str, str], set[str], dict[str, str]]:
     shortcuts = dict(DEFAULT_SHORTCUTS)
+    listed = set()
+    moved = {}
     try:
         value = json.loads((path or settings_path()).read_text(encoding="utf-8"))
         for action, shortcut in value.get("shortcuts", {}).items():
             if action in shortcuts:
                 shortcuts[action] = normalize_shortcut(shortcut)
+                listed.add(action)
+        moved = _resolve_collisions(shortcuts, listed)
+        shortcuts.update(moved)
         globals_ = {action for action in value.get("global", []) if action in shortcuts and can_be_global(shortcuts[action])}
         # Actions the file has never listed keep their default; a listed but unchecked one stays off.
         globals_ |= DEFAULT_GLOBAL_ACTIONS - set(value.get("configured", []))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         globals_ = set(DEFAULT_GLOBAL_ACTIONS)
-    return shortcuts, globals_
+    return shortcuts, globals_, moved
 
 
 def save_shortcut_settings(shortcuts: dict[str, str], globals_: set[str], path: Path | None = None) -> None:
     normalized = {action: normalize_shortcut(shortcuts.get(action, default)) for action, default in DEFAULT_SHORTCUTS.items()}
-    duplicates = len(set(normalized.values())) != len(normalized)
-    if duplicates:
-        raise ValueError("Dois comandos não podem usar o mesmo atalho")
+    owners = {}
+    for item in SHORTCUT_DEFINITIONS:
+        key = normalized[item.action]
+        if key in owners:
+            raise ValueError(f"Dois comandos não podem usar o mesmo atalho. {display_shortcut(key)} está em "
+                             f"\"{owners[key]}\" e em \"{item.label}\". Troque um deles.")
+        owners[key] = item.label
     invalid_globals = [action for action in globals_ if action not in normalized or not can_be_global(normalized[action])]
     if invalid_globals:
         raise ValueError("Atalhos globais com letras ou números precisam de Ctrl, Alt ou Shift")

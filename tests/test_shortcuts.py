@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import wx
 
 from ui.player_panel import PlayerPanelMixin
@@ -17,7 +19,7 @@ from ui.app_frame import (
 )
 from ui.shortcuts import (ACCELERATOR_SPECS, DEFAULT_SHORTCUTS,
                           SEEK_ACCELERATOR_SPECS, load_shortcut_settings,
-                          save_shortcut_settings, shortcut_to_windows)
+                          moved_shortcuts, save_shortcut_settings, shortcut_to_windows)
 
 
 class AcceleratorHarness:
@@ -90,8 +92,50 @@ def test_shortcut_preferences_are_saved_together(tmp_path):
 def test_duplicate_shortcuts_are_rejected(tmp_path):
     values = dict(DEFAULT_SHORTCUTS)
     values["toggle_playback"] = values["copy_link"]
-    with pytest.raises(ValueError, match="mesmo atalho"):
+    with pytest.raises(ValueError, match="mesmo atalho") as error:
         save_shortcut_settings(values, set(), tmp_path / "shortcuts.json")
+    assert 'Alt+C está em "Reproduzir ou pausar" e em "Copiar link"' in str(error.value)
+
+
+def settings_before_the_start_menu(path, **custom):
+    """What 1.3.2 saved: every command it had, none of the new ones."""
+    new = {'toggle_interface', 'back_to_start_menu', 'focus_first', 'focus_last'}
+    values = {action: key for action, key in DEFAULT_SHORTCUTS.items() if action not in new}
+    values.update(home='Ctrl+Home', open_selected_platform='Ctrl+Enter', **custom)
+    path.write_text(json.dumps({'shortcuts': values, 'global': [], 'configured': []}), encoding='utf-8')
+
+
+def test_new_commands_keep_their_defaults_when_nobody_uses_them(tmp_path):
+    path = tmp_path / 'shortcuts.json'
+    settings_before_the_start_menu(path, copy_link='Ctrl+Alt+C')
+    assert load_shortcut_settings(path)[0] == {**DEFAULT_SHORTCUTS, 'copy_link': 'Ctrl+Alt+C'}
+    assert moved_shortcuts(path) == []
+
+
+def test_a_new_command_gives_way_to_the_key_the_person_chose(tmp_path):
+    path = tmp_path / 'shortcuts.json'
+    settings_before_the_start_menu(path, copy_link='Alt+M', read_author='Ctrl+End')
+    shortcuts, globals_ = load_shortcut_settings(path)
+    assert (shortcuts['copy_link'], shortcuts['read_author']) == ('Alt+M', 'Ctrl+End')
+    # Alt+Shift+M already mutes, so the next closest key is taken.
+    assert (shortcuts['back_to_start_menu'], shortcuts['focus_last']) == ('Ctrl+Shift+M', 'Alt+Shift+End')
+    assert len(set(shortcuts.values())) == len(shortcuts)
+    assert moved_shortcuts(path) == [('Voltar ao menu inicial', 'Ctrl+Shift+M'),
+                                     ('Ir para o final da interface', 'Alt+Shift+End')]
+    save_shortcut_settings(shortcuts, globals_, path)
+    assert load_shortcut_settings(path)[0] == shortcuts
+    assert moved_shortcuts(path) == []
+
+
+def test_the_moved_keys_are_told_once(tmp_path):
+    path = tmp_path / 'shortcuts.json'
+    settings_before_the_start_menu(path, copy_link='Alt+M')
+    with patch('ui.shortcuts.settings_path', return_value=path), \
+            patch('ui.app_frame.wx.MessageBox') as message:
+        MainFrame._tell_moved_shortcuts(Mock())
+        MainFrame._tell_moved_shortcuts(Mock())
+    message.assert_called_once()
+    assert 'Voltar ao menu inicial: Ctrl+Shift+M' in message.call_args.args[0]
 
 
 def test_windows_global_hotkey_conversion_uses_virtual_keys():
