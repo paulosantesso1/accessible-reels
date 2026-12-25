@@ -262,7 +262,9 @@ class SearchPanelMixin:
             self.status('Faça uma pesquisa antes de carregar mais resultados.')
             return
         worker = getattr(self, '_library_worker', None)
-        if worker is not None and worker.busy:
+        # The worker may be reading another network's liked videos: a new batch replaces
+        # that reading, as a new search does.
+        if worker is not None and worker.busy and worker.profile_url == url:
             self.status('A lista ainda está carregando.')
             return
         shown = len(data.get('results') or ())

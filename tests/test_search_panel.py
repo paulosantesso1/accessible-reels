@@ -367,11 +367,24 @@ def test_load_more_goes_on_from_the_open_page():
 
 def test_load_more_waits_for_the_list_still_loading():
     frame, worker = search_frame([SearchResult(**item) for item in raw(30)])
-    worker.busy = True
+    worker.busy, worker.profile_url = True, 'https://www.tiktok.com/search'
     frame.clients = {'TikTok': Mock()}
     MainFrame.load_more_results(frame)
     worker.more.assert_not_called()
     frame.status.assert_called_once_with('A lista ainda está carregando.')
+
+
+def test_load_more_works_while_another_networks_liked_videos_load():
+    from ui.background_library import BackgroundLibrary
+    frame, _worker = search_frame([SearchResult(**item) for item in raw(30)])
+    with patch('ui.background_library.wx'), patch('ui.background_library.html2'), \
+            patch('ui.background_library.WebViewClient'):
+        frame._library_worker = BackgroundLibrary(Mock(), 'liked', 'https://www.youtube.com/playlist?list=LL',
+                                                  Mock(), Mock(), platform='YouTube')
+    frame.clients = {'TikTok': Mock()}
+    MainFrame.load_more_results(frame)
+    frame._start_search_worker.assert_called_once_with('TikTok', 'https://www.tiktok.com/search', 180, 30)
+    frame.status.assert_called_once_with('Carregando mais resultados...')
 
 
 def test_the_hidden_search_page_stays_open_at_the_limit_and_resumes():

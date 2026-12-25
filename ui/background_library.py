@@ -58,6 +58,8 @@ class BackgroundLibrary:
         self.on_update = on_update
         self.on_error = on_error
         self.done = False
+        # Still reading. A finished search keeps its page, so having a worker says nothing.
+        self.busy = True
         self.started = False
         self.restarts = 0
         self.step_generation = None
@@ -195,6 +197,7 @@ class BackgroundLibrary:
         if self.done:
             return
         self.done = True
+        self.busy = False
         if self.timer:
             self.timer.Stop()
         if self.load_timer:
@@ -218,7 +221,6 @@ class BackgroundSearch(BackgroundLibrary):
     def __init__(self, parent, url, limit, on_update, on_error, platform, shown=0):
         super().__init__(parent, 'search', url, on_update, on_error, platform)
         self.limit = limit
-        self.busy = True
         # How many results the list already had when this batch was asked for.
         self.shown = shown
         self._resume = False
