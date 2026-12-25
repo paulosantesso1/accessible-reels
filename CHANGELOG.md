@@ -1,5 +1,56 @@
 # Histórico de versões
 
+## 1.4.0 — 2026-12-25
+
+- Menu inicial: o aplicativo agora abre em uma lista com as quatro redes, Abrir
+  link, Configurações, Ajuda de atalhos e Sair. Use as setas e Enter. Alt+M volta
+  a esse menu e fecha as redes abertas; se um comentário estiver sendo publicado
+  ou um download ainda depender da página, o aplicativo pede para aguardar.
+- Player: a tela do vídeo ganhou descrição, autor, vídeo anterior, pausar, próximo
+  vídeo, volume e progresso, percorridos com Tab ou com as setas para cima e para
+  baixo. Cada botão diz o próprio atalho. Enter na descrição abre os comentários,
+  e Enter no autor abre o perfil.
+- Menu Ações: curtir, comentários, baixar, salvar, compartilhar e outras ações do
+  vídeo ficam em um só menu. Em uma live do TikTok, ele começa pelas funções do chat.
+- Guias: Feed inicial, Vídeos curtidos e Vídeos favoritos ficam no topo da tela.
+  Curtidos funciona no TikTok e no YouTube Shorts; favoritos, só no TikTok.
+- Ocultar interface: Alt+O deixa só o vídeo e os atalhos, sem controles para
+  percorrer, e Alt+O mostra tudo de novo. A escolha vale também ao reabrir o
+  aplicativo.
+- Sons: o aplicativo toca sons curtos ao abrir, navegar pelos menus, confirmar,
+  voltar, pesquisar e abrir uma lista.
+- Atalhos que mudaram: Ctrl+Home vai para o primeiro controle da tela, em vez de
+  voltar ao feed, e Ctrl+End vai para o último. Para voltar ao feed, pressione de
+  novo o atalho da rede, como Ctrl+1 no TikTok. Ctrl+Enter deixou de existir:
+  Ctrl+1 a Ctrl+4 já abrem a rede.
+- Atalhos personalizados: se você já usava a tecla de um comando novo, a sua
+  escolha é mantida. O comando novo recebe outra tecla, e o aplicativo avisa qual.
+- Pesquisa: a lista abre com os primeiros resultados e o restante carrega sozinho,
+  até 150. "Carregar mais resultados" traz mais 150. Nenhum vídeo toca enquanto a
+  lista carrega.
+- Curtidos e favoritos: as listas abrem mais rápido, em uma tela própria. Ao
+  voltar para uma lista já carregada, você continua no vídeo em que parou.
+- Comentários: dá para ordenar por mais recentes, mais antigos ou mais curtidos,
+  quando a rede mostra esses dados. No TikTok, no Instagram e no YouTube, a
+  leitura vai além da primeira página.
+- Comentários: responder encontra o comentário exato que você escolheu, e o
+  comentário publicado fica selecionado quando aparece na lista.
+- TikTok: seguir e deixar de seguir o autor pelo menu Ações. O aplicativo só
+  anuncia a mudança depois que o TikTok confirma e, se ele recusar, diz o motivo
+  informado.
+- TikTok: abrir vários vídeos seguidos de uma lista falha menos. Se o TikTok
+  recusar um vídeo, o aplicativo avisa e tenta de novo depois de 20 segundos.
+- TikTok: a publicação de um comentário é confirmada pela resposta do TikTok.
+- Instagram: corrigidos casos em que o comentário era publicado, mas o aplicativo
+  não confirmava. Se o Instagram abrir uma página indisponível, o aplicativo
+  volta para os Reels.
+- YouTube Shorts: o título e o canal são lidos do vídeo que está na tela.
+- Abrir link: um endereço inválido é avisado sem fechar a janela nem apagar o que
+  você digitou.
+- Downloads: o motor de download agora se atualiza sozinho, sem perguntar, no
+  máximo uma vez por dia, e também quando um download falha. Para desligar,
+  desmarque "Atualizar o motor de download automaticamente" nas Configurações.
+
 ## 1.3.2 — 2026-12-10
 
 - TikTok: o aplicativo abre o feed Para você. Sem login, a página inicial

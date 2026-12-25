@@ -19,7 +19,7 @@ def test_build_uses_the_application_version(tmp_path, requested):
     assert result.stdout.strip() == '1.3.0'
 
 
-@pytest.mark.parametrize('requested', ['1.0.7', '1.3.2', 'invalid'])
+@pytest.mark.parametrize('requested', ['1.0.7', '1.4.0', 'invalid'])
 def test_build_rejects_a_different_installer_version(tmp_path, requested):
     result = run_version_checks(tmp_path, '1.3.0', requested)
     assert result.returncode != 0
