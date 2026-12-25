@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import threading
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 import wx
@@ -623,10 +623,28 @@ def test_finishing_a_batch_releases_the_download_lock_and_summarises(tmp_path):
 
 def test_batch_download_waits_for_the_list_to_finish_loading():
     harness = BatchHarness(tuple(SearchResult(**item) for item in make_results(2)))
-    harness._library_worker = object()
+    harness._library_worker = Mock(busy=True, platform='TikTok')
     harness.start_list_download()
     assert 'carregando em segundo plano' in harness.messages[-1]
     assert harness._list_download is None
+
+
+@pytest.mark.parametrize('worker', [
+    Mock(busy=False, platform='TikTok'),   # a finished search, whose page stays open for more
+    Mock(busy=True, platform='YouTube'),   # another network's liked videos, still loading
+])
+def test_batch_download_takes_a_complete_list_while_a_hidden_page_stays_open(tmp_path, worker):
+    harness = BatchHarness(tuple(SearchResult(**item) for item in make_results(2)))
+    harness._library_worker = worker
+    dialog = MagicMock()
+    dialog.return_value.__enter__.return_value.ShowModal.return_value = wx.ID_OK
+    dialog.return_value.__enter__.return_value.GetPath.return_value = str(tmp_path)
+    with patch('ui.download_controls.wx.DirDialog', dialog), \
+            patch('ui.download_controls.save_download_folder', side_effect=lambda folder: folder), \
+            patch('ui.download_controls.threading.Thread') as thread:
+        harness.start_list_download()
+    thread.return_value.start.assert_called_once_with()
+    assert harness.messages == [f'Baixando 2 vídeos para {tmp_path}. Use o mesmo atalho para cancelar.']
 
 
 def shorts(count):

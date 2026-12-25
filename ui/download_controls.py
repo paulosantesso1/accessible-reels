@@ -87,7 +87,10 @@ class DownloadControlsMixin:
                     running['cancel'].set()
                     self.status('Cancelando o download em lote...')
             return
-        if getattr(self, '_library_worker', None):
+        worker = getattr(self, '_library_worker', None)
+        # A finished search keeps its page open for more results, and another
+        # network's list may still be loading: neither holds this list back.
+        if worker and worker.busy and worker.platform == self._active_name:
             self.status('A lista ainda está carregando em segundo plano. Aguarde o aviso de lista completa '
                         'para baixar todos os vídeos.')
             return
