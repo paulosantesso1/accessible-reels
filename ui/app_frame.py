@@ -2243,18 +2243,24 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
     def _login_confirmed(self, platform, client, target, generation):
         """The page shows an account: free the feed and leave the page the login needed."""
         logger.info('Login confirmed by the page: platform=%s', platform)
-        if client.target_url == target and (
+        # The person was on the page only to log in, and that is over. A control they
+        # already went back to keeps the focus, also while they are in another program,
+        # when no control is found to have it.
+        focused = wx.Window.FindFocus() if wx.GetApp() else None
+        returning = platform == self._active_name and (
+            self._pending_page_focus is not None or focused in (client.view, self, self.panel)
+            or (focused is None and self.IsActive()))
+        if returning and not client.active:
+            # A search or a list had put the page to sleep: loaded like that it plays
+            # nothing, and the Player would say it is loading for good.
+            self.home()
+        elif client.target_url == target and (
                 client.generation == generation or not same_page_target(client.view.GetCurrentURL(), target)):
             # Never loaded again, the page may keep the login dialog over the feed.
             self._resume_after_login(platform)
         if platform != self._active_name:
             return
-        # The person was on the page only to log in, and that is over. A control they
-        # already went back to keeps the focus, also while they are in another program,
-        # when no control is found to have it.
-        focused = wx.Window.FindFocus() if wx.GetApp() else None
-        if (self._pending_page_focus is not None or focused in (client.view, self, self.panel)
-                or (focused is None and self.IsActive())):
+        if returning:
             self.focus_controls()
             page_key = action_shortcut('toggle_page_controls', self.shortcuts)
             self.status(f'Login no {platform} confirmado. Você voltou ao aplicativo; {page_key} vai para a página.')

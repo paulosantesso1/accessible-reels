@@ -178,6 +178,38 @@ def test_the_page_with_the_focus_is_left_when_the_account_shows():
     assert login.said() == [CHECKING, CONFIRMED]
 
 
+SEARCH = 'https://www.tiktok.com/search/video?q=gatos'
+
+
+def test_a_login_made_from_a_search_wakes_the_page_up_on_the_feed():
+    login = Login(SEARCH, SEARCH)
+    login.accounts = [None, ANA]
+    login.client.active = False  # an empty search, or a list, silences the page
+    login.frame.home.side_effect = lambda: MainFrame.home(login.frame)
+    login.frame.platform_data = {'TikTok': {'is_list_mode': True}}
+    login.frame._live_chat_open = False
+    login.close()
+    login.run_timers()
+    assert login.client.active is True
+    login.view.LoadURL.assert_called_once_with(FEED)
+    login.frame._reset_player_video.assert_called_once_with('TikTok')
+    assert login.said()[-1] == CONFIRMED
+
+
+def test_a_list_opened_before_the_account_shows_is_not_left():
+    login = Login(FEED)
+    login.accounts = [None, ANA]
+    login.client.active = False
+    login.frame._pending_page_focus = None
+    login.close()
+    with patch('ui.app_frame.wx.GetApp'), patch('ui.app_frame.wx.Window.FindFocus', return_value=Mock()):
+        login.run_timers()
+    login.frame.home.assert_not_called()
+    login.frame.focus_controls.assert_not_called()
+    assert login.client.active is False
+    assert login.said() == [CHECKING, 'Login no TikTok confirmado.']
+
+
 def test_the_page_is_left_only_when_the_account_shows():
     login = Login(FEED)
     login.close()
