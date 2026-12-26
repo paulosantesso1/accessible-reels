@@ -889,6 +889,32 @@ def test_tiktok_next_is_not_confirmed_while_the_feed_stays_on_the_same_item(page
     assert centered_item(page) == 'item0'
 
 
+@pytest.mark.parametrize('attributes, text, expected', [
+    ('data-e2e="login-modal"', 'Entrar no TikTok', 'O TikTok pediu login para trocar de vídeo. Use F6 para entrar na sua conta.'),
+    ('role="dialog"', 'Escolha seus interesses', 'Uma janela do TikTok está cobrindo a página: “Escolha seus interesses”. '
+                                                 'Use F6 para fechá-la na página e tente de novo.'),
+])
+@pytest.mark.parametrize('feed', [True, False])
+def test_tiktok_next_names_the_dialog_that_locks_the_feed(page, feed, attributes, text, expected):
+    load_photo_feed(page, ['video', 'video'] if feed else [], 0)
+    page.evaluate("""html => {
+      document.querySelector('#feed').scrollBy = () => {};
+      document.body.insertAdjacentHTML('beforeend', html);
+    }""", f'<div {attributes} style="position:fixed;inset:0;background:white">{text}</div>')
+    result = page.evaluate("command('next')")
+    assert (result['ok'], result['error']) == (False, expected)
+
+
+def test_tiktok_tells_which_dialog_covers_the_page(page):
+    load_photo_feed(page, ['video'], 0)
+    assert page.evaluate('window.__accessibleDialog()') is None
+    page.evaluate("""() => document.body.insertAdjacentHTML('beforeend',
+      '<div role="dialog" style="position:fixed;inset:0">Verifique que é você<p>Arraste a peça</p></div>')""")
+    assert page.evaluate('window.__accessibleDialog()') == {'login': False, 'title': 'Verifique que é você'}
+    page.evaluate("document.querySelector('[role=dialog]').dataset.e2e = 'login-modal'")
+    assert page.evaluate('window.__accessibleDialog().login') is True
+
+
 def test_tiktok_next_waits_for_a_late_video_instead_of_advancing_twice(page):
     load_photo_feed(page, ['video', 'video', 'video'], 0)
     page.evaluate("""() => {

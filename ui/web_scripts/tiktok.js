@@ -1723,13 +1723,19 @@
         !element.querySelector(`${COMMENT_ITEM}, ${COMMENT_TEXT}`);
     }) || null;
   }
+  function isLoginDialog(dialog) {
+    return dialog.matches("[data-e2e=login-modal], #loginModalContentContainer") ||
+      Boolean(dialog.querySelector("[data-e2e=login-modal], #loginModalContentContainer")) ||
+      /(entrar no|criar conta no|log in to|sign up for) tiktok/i.test(dialog.innerText);
+  }
+  function dialogTitle(dialog) {
+    return normalizedText(String(dialog.innerText || "").trim().split("\n")[0]).slice(0, 60);
+  }
   function blockingDialogError(dialog, purpose = "mostrar os comentários") {
-    if (dialog.matches("[data-e2e=login-modal], #loginModalContentContainer") ||
-        dialog.querySelector("[data-e2e=login-modal], #loginModalContentContainer") ||
-        /(entrar no|criar conta no|log in to|sign up for) tiktok/i.test(dialog.innerText)) {
+    if (isLoginDialog(dialog)) {
       return new Error(`O TikTok pediu login para ${purpose}. Use F6 para entrar na sua conta.`);
     }
-    const title = normalizedText(String(dialog.innerText || "").trim().split("\n")[0]).slice(0, 60);
+    const title = dialogTitle(dialog);
     return new Error("Uma janela do TikTok está cobrindo a página" + (title ? `: “${title}”` : "") +
       ". Use F6 para fechá-la na página e tente de novo.");
   }
@@ -2074,6 +2080,8 @@
         if (action === "next" || action === "previous") return leavePhotoPosts(action);
         throw new Error("Esta é uma publicação de fotos. Use próximo ou anterior para ir a um vídeo.");
       }
+      const dialog = action === "next" || action === "previous" ? blockingDialog() : null;
+      if (dialog) throw blockingDialogError(dialog, "trocar de vídeo");
       throw new Error("Não foi possível localizar o vídeo atual.");
     }
     if (action === "collect_search_results") {
@@ -2205,6 +2213,9 @@
         if (photoPost()) continue;
         if (moved(activeVideo())) return snapshot();
       }
+      // A dialog left open, such as the login one, may take the key and lock the feed.
+      const dialog = blockingDialog();
+      if (dialog) throw blockingDialogError(dialog, "trocar de vídeo");
       throw new Error("O TikTok não mudou de vídeo. Tente novamente ou use F6 para acessar a página.");
     }
     if (action === "toggle" || action === "play") {
@@ -2553,6 +2564,11 @@
   // The Player reads the position of this video outside the command queue.
   globalThis.__accessibleActiveVideo = activeVideo;
   globalThis.__accessibleOwnProfile = ownProfileUrl;
+  // Read outside the command queue, to tell what the page asks for after a login.
+  globalThis.__accessibleDialog = () => {
+    const dialog = blockingDialog();
+    return dialog ? {login: isLoginDialog(dialog), title: dialogTitle(dialog)} : null;
+  };
   globalThis.__accessibleLikeState = () =>
     readState(findNearVideo(LIKE_SELECTORS), /descurtir|unlike|remove like/i, /curtir|like/i);
   globalThis.__accessibleFavoriteState = () =>

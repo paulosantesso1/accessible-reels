@@ -25,7 +25,7 @@ from ui.player_panel import LIVE_CHAT_ITEMS, PlayerPanelMixin, apply_player_resu
 from ui.search_panel import SEARCH_HELP, SearchPanelMixin, merge_search_results, search_done_message
 from ui.start_menu import StartMenuMixin
 from ui.sounds import MenuSoundsMixin, play as play_sound
-from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform
+from ui.webview_client import WebViewClient, PLATFORM_URLS, belongs_to_platform, same_page_target
 from ui.video_link import parse_video_link
 from ui.shortcuts import (MEDIA_ACTIONS, SEEK_SECONDS, SHORTCUT_DEFINITIONS, accelerator_specs,
                           action_shortcut, display_shortcut, load_shortcut_settings,
@@ -204,6 +204,14 @@ SW_SHOWNOACTIVATE = 4
 # How long a login window that came back to the platform may take to hand the
 # result to the page and close itself.
 LOGIN_RETURN_GRACE_MS = 4000
+# After that the page is looked at again this often, this many times: TikTok may
+# still be finishing the login, or asking for a verification.
+LOGIN_CHECK_MS = 2000
+LOGIN_CHECKS = 12
+# A verification takes a person longer than that: go on looking, in silence.
+LOGIN_LATE_CHECKS = 150
+# Addresses where the platform is still asking for the account.
+LOGIN_PATHS = ('/login', '/signup', '/accounts/')
 # Longest comment each network's web page accepts.
 COMMENT_LIMITS = {'TikTok': 150, 'Instagram': 2200, 'YouTube': 10000, 'Kwai': 500}
 REPLY_LABEL = 'Responder ao comentário selecionado'
@@ -2100,8 +2108,18 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         content = wx.BoxSizer(wx.VERTICAL)
         content.Add(view, 1, wx.EXPAND)
         popup.SetSizer(content)
-        state = {'finished': False}
+        client = self.clients.get(platform)
+        # Only TikTok's page tells whose account it is, so only there is a login confirmed.
+        state = {'finished': False, 'confirms': platform == 'TikTok' and client is not None}
+        if state['confirms']:
+            # Already logged in, this window is something else: there is no login to confirm.
+            client.read_own_profile(lambda url: state.update(confirms=not url))
         self._login_windows.add(popup)
+
+        def follow(message, delay, generation, moved):
+            self.status(message)
+            wx.CallLater(delay, self._follow_login, platform, client, client.target_url, generation,
+                         LOGIN_CHECKS, moved)
 
         def returned_to_platform(loaded_event):
             if state['finished'] or self._closing_app:
@@ -2118,23 +2136,36 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
                     or not belongs_to_platform(view.GetCurrentURL(), platform)):
                 return
             state['finished'] = True
-            main_view = self.views.get(platform)
-            if main_view:
-                main_view.Reload()
-            self.status('Login concluído na página. Atualizando a plataforma...')
+            generation = client.generation if client else 0
+            self._resume_after_login(platform)
             popup.Close()
+            if state['confirms']:
+                follow('Conferindo o login...', LOGIN_CHECK_MS, generation, moved=True)
+            else:
+                self.status('Atualizando a plataforma...')
 
         def close_requested(close_event):
             # The provider closes its window once the platform got the result.
             if state['finished'] or self._closing_app:
                 return
             state['finished'] = True
-            self.status('A janela de login foi encerrada. Aguarde a página atualizar ou use F6 para conferir.')
+            if state['confirms']:
+                follow('A janela de login foi encerrada. Conferindo o login...', LOGIN_RETURN_GRACE_MS,
+                       client.generation, moved=False)
+            elif platform == 'TikTok':
+                self.status('A janela foi encerrada.')
+            else:
+                self.status('A janela de login foi encerrada. Aguarde a página atualizar ou use F6 para conferir.')
             wx.CallAfter(lambda: popup.Close() if popup in self._login_windows else None)
 
         def closed(close_event):
+            by_person = not state['finished'] and not self._closing_app
             state['finished'] = True
             self._login_windows.discard(popup)
+            if by_person and state['confirms']:
+                # The page is not loaded again: the person may go on there with another way to log in.
+                follow('A janela de login foi encerrada. Conferindo o login...', LOGIN_CHECK_MS,
+                       client.generation, moved=True)
             close_event.Skip()
 
         view.Bind(html2.EVT_WEBVIEW_NEWWINDOW, self.new_window)
@@ -2144,6 +2175,120 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         popup.Bind(wx.EVT_CLOSE, closed)
         popup.Show()
         wx.CallAfter(lambda: view.SetFocus() if popup in self._login_windows else None)
+
+    def _login_check_over(self, platform, client):
+        """Whether checking a login lost its sense; another login window answers for itself."""
+        return self._closing_app or self.clients.get(platform) is not client or bool(self._login_windows)
+
+    def _follow_login(self, platform, client, target, generation, checks=LOGIN_CHECKS, moved=False):
+        """Watch the page after its login window ended, and say whether an account came in.
+
+        The page finishes the login by itself, and may ask for a verification or a
+        birth date first: loading it again meanwhile would throw the login away. It is
+        loaded only once it shows the account, or once it is idle somewhere else, as on
+        Explorar, a grid where no video control works. `moved`: that was already done,
+        or must not be.
+        """
+        def again(dialog=None, checks=checks, moved=moved):
+            if checks > 1:
+                wx.CallLater(LOGIN_CHECK_MS, self._follow_login, platform, client, target, generation,
+                             checks - 1, moved)
+            else:
+                logger.info('Login not confirmed by the page: platform=%s reloaded=%s dialog=%s', platform,
+                            client.generation != generation,
+                            'none' if not dialog else 'login' if dialog.get('login') else 'other')
+                self._login_unconfirmed(platform, client, dialog)
+                wx.CallLater(LOGIN_CHECK_MS, self._await_late_login, platform, client, target, generation)
+
+        def account(profile_url):
+            if self._login_check_over(platform, client):
+                return
+            if profile_url:
+                self._login_confirmed(platform, client, target, generation)
+            elif not client.read_dialog(looked):
+                again()
+
+        def looked(dialog):
+            if self._login_check_over(platform, client):
+                return
+            current = client.view.GetCurrentURL()
+            idle = client.generation != generation or checks < LOGIN_CHECKS
+            if (dialog or moved or not idle or client.target_url != target or same_page_target(current, target)
+                    or not belongs_to_platform(current, platform)
+                    or urlsplit(current).path.startswith(LOGIN_PATHS)):
+                again(dialog)
+                return
+            logger.info('Page left elsewhere after the login window closed: platform=%s', platform)
+            self._resume_after_login(platform)
+            again(checks=LOGIN_CHECKS, moved=True)
+
+        if not self._login_check_over(platform, client) and not client.read_own_profile(account):
+            again()
+
+    def _await_late_login(self, platform, client, target, generation, checks=LOGIN_LATE_CHECKS):
+        """Go on looking for the account after saying it did not show, without speaking."""
+        def again():
+            if checks > 1:
+                wx.CallLater(LOGIN_CHECK_MS, self._await_late_login, platform, client, target, generation,
+                             checks - 1)
+
+        def account(profile_url):
+            if self._login_check_over(platform, client):
+                return
+            if profile_url:
+                self._login_confirmed(platform, client, target, generation)
+            else:
+                again()
+
+        if not self._login_check_over(platform, client) and not client.read_own_profile(account):
+            again()
+
+    def _login_confirmed(self, platform, client, target, generation):
+        """The page shows an account: free the feed and leave the page the login needed."""
+        logger.info('Login confirmed by the page: platform=%s', platform)
+        if client.target_url == target and (
+                client.generation == generation or not same_page_target(client.view.GetCurrentURL(), target)):
+            # Never loaded again, the page may keep the login dialog over the feed.
+            self._resume_after_login(platform)
+        if platform != self._active_name:
+            return
+        # The person was on the page only to log in, and that is over. A control they
+        # already went back to keeps the focus, also while they are in another program,
+        # when no control is found to have it.
+        focused = wx.Window.FindFocus() if wx.GetApp() else None
+        if (self._pending_page_focus is not None or focused in (client.view, self, self.panel)
+                or (focused is None and self.IsActive())):
+            self.focus_controls()
+            page_key = action_shortcut('toggle_page_controls', self.shortcuts)
+            self.status(f'Login no {platform} confirmado. Você voltou ao aplicativo; {page_key} vai para a página.')
+        else:
+            self.status(f'Login no {platform} confirmado.')
+
+    def _login_unconfirmed(self, platform, client, dialog):
+        """Say what the page shows instead of an account."""
+        if platform != self._active_name:
+            return
+        page_key = action_shortcut('toggle_page_controls', self.shortcuts)
+        if (dialog and dialog.get('login')) or urlsplit(client.view.GetCurrentURL()).path.startswith(LOGIN_PATHS):
+            self.status(f'O {platform} ainda está pedindo login. Use {page_key} para continuar na página '
+                        f'ou {self._feed_shortcut()} para recarregar o feed.')
+        elif dialog:
+            title = dialog.get('title')
+            self.status(f'O {platform} está mostrando uma janela' + (f': “{title}”' if title else '')
+                        + f'. Use {page_key} para responder na página.')
+        else:
+            self.status(f'Não foi possível confirmar o login no {platform}. Use {page_key} para conferir '
+                        f'na página ou {self._feed_shortcut()} para recarregar o feed.')
+
+    def _resume_after_login(self, platform):
+        """Load again what the app had open (the feed, or a chosen video), now logged in.
+
+        Reloading the current page would keep the login or Explorar page the site moved to.
+        """
+        client = self.clients.get(platform)
+        if client:
+            client.navigate(client.target_url, quiet=client.quiet)
+            self._reset_player_video(platform)
 
     def dispatch(self, action, argument=None):
         if action == 'toggle_auto_scroll':

@@ -38,6 +38,11 @@
 - TikTok: seguir e deixar de seguir o autor pelo menu Ações. O aplicativo só
   anuncia a mudança depois que o TikTok confirma e, se ele recusar, diz o motivo
   informado.
+- TikTok: depois de entrar com a conta do Google, os vídeos podiam parar de passar.
+  Agora o aplicativo confere se a conta entrou, avisa quando o login é confirmado,
+  volta sozinho para os controles e deixa aberto o feed ou o vídeo de antes. Se não
+  conseguir confirmar, diz o que o TikTok está pedindo.
+- TikTok: se uma janela do site travar a troca de vídeos, o aplicativo diz qual é.
 - TikTok: abrir vários vídeos seguidos de uma lista falha menos. Se o TikTok
   recusar um vídeo, o aplicativo avisa e tenta de novo depois de 20 segundos.
 - TikTok: a publicação de um comentário é confirmada pela resposta do TikTok.

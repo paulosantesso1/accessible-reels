@@ -81,6 +81,16 @@ def belongs_to_platform(url, platform):
         return False
 
 
+# Google may pass a login through the country's address and through YouTube's.
+LOGIN_HOSTS = {'accounts.google.com', 'accounts.youtube.com', 'appleid.apple.com', 'facebook.com', 'www.facebook.com'}
+GOOGLE_COUNTRY_LOGIN = re.compile(r'accounts\.google\.(?:com?\.)?[a-z]{2}')
+
+
+def is_login_host(host):
+    """Whether a page outside the platform is part of logging in to it."""
+    return host in LOGIN_HOSTS or GOOGLE_COUNTRY_LOGIN.fullmatch(host) is not None
+
+
 def is_tiktok_live_url(url):
     """Whether the page is a live stream; the same rule as isLivePage in tiktok.js."""
     if not isinstance(url, str) or not belongs_to_platform(url, 'TikTok'):
@@ -189,9 +199,8 @@ class WebViewClient:
         url = event.GetURL() if hasattr(event, 'GetURL') else ''
         if self.ready and url and url != 'about:blank':
             from link_router import open_in_default_browser
-            auth_hosts = {'accounts.google.com', 'appleid.apple.com', 'facebook.com', 'www.facebook.com'}
             parsed_host = urlsplit(url).hostname or ''
-            if not belongs_to_platform(url, self.platform) and parsed_host not in auth_hosts:
+            if not belongs_to_platform(url, self.platform) and not is_login_host(parsed_host):
                 logger.info('External link intercepted in webview: platform=%s url=%s', self.platform, url)
                 if hasattr(event, 'Veto'):
                     event.Veto()
@@ -411,6 +420,7 @@ class WebViewClient:
         if self._quiet_used:
             # The page being left is only ever silenced, never woken up, here.
             self._write_quiet(apply=quiet)
+        logger.info('Page requested by the application: platform=%s', self.platform)
         # Invalidate old callbacks immediately, before the native navigation event.
         self.generation += 1
         self.ready = False
@@ -515,6 +525,19 @@ class WebViewClient:
                 callback(value if isinstance(value, str) and not error
                          and belongs_to_platform(value, self.platform) else None)
         webview_native.evaluate(self.view, 'window.__accessibleOwnProfile?.() ?? null', completed)
+        return True
+
+    def read_dialog(self, callback):
+        """Read which dialog covers the page, outside the command queue as above.
+
+        The callback gets {login, title}, or None when nothing covers it.
+        """
+        if not self.alive or not self.ready or not belongs_to_platform(self.view.GetCurrentURL(), self.platform):
+            return False
+        def completed(value, error):
+            if self.alive:
+                callback(value if isinstance(value, dict) and not error else None)
+        webview_native.evaluate(self.view, 'window.__accessibleDialog?.() ?? null', completed)
         return True
 
     def execute(self, action, argument, callback):
