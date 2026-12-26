@@ -533,12 +533,9 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         self._select_platform(name)
         if self.network.GetStringSelection() == name:
             if was_active:
-                self.platform_data[name]['is_list_mode'] = False
-                self.platform_data[name].pop('player_tab', None)
-                self._stop_unopened_library()
-                self.clients[name].navigate(PLATFORM_URLS[name])
-                self._reset_player_video(name)
-                self.status('Atualizando feed do ' + name + '...')
+                # From a list or the comments the Player has to come back too; on the
+                # Player and on the tabs the focus is already where it belongs.
+                self.home(keep_focus=self.activities.GetSelection() == 0 or self.player_tabs.HasFocus())
             else:
                 self.open_network()
 

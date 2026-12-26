@@ -286,6 +286,30 @@ def test_platform_menu_action_selects_and_opens_the_requested_platform(platform)
     frame.open_network.assert_called_once_with()
 
 
+@pytest.mark.parametrize('screen, on_tabs, focus_moves', [
+    (0, False, False),  # the Player
+    (1, False, True),   # the comments
+    (2, False, True),   # a list or the search
+    (2, True, False),   # the tabs above a list
+])
+def test_the_shortcut_of_the_open_platform_leaves_the_list_for_the_feed(screen, on_tabs, focus_moves):
+    client = Mock()
+    frame = Mock(_active_name='TikTok', _live_chat_open=False, clients={'TikTok': client},
+                 platform_data={'TikTok': {'is_list_mode': True, 'player_tab': 'liked'}})
+    frame.network.GetStringSelection.return_value = 'TikTok'
+    frame.activities.GetSelection.return_value = screen
+    frame.player_tabs.HasFocus.return_value = on_tabs
+    frame.home = lambda **options: MainFrame.home(frame, **options)
+    MainFrame._open_platform(frame, 'TikTok')
+    client.set_active.assert_called_once_with(True)
+    client.navigate.assert_called_once_with('https://www.tiktok.com/foryou')
+    assert frame.platform_data['TikTok'] == {'is_list_mode': False}
+    assert frame.focus_controls.called is focus_moves
+    assert frame._show_player_page.called is not focus_moves
+    said = frame.status if focus_moves else frame._tab_news
+    said.assert_called_once_with('Voltando ao feed do TikTok...')
+
+
 def test_webview2_recovery_reports_reinstall_when_backend_fails():
     frame = Mock()
     with patch('ui.app_frame.html2.WebView.IsBackendAvailable', return_value=False), \
