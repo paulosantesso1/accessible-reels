@@ -112,3 +112,19 @@ def test_document_load_does_not_steal_focus_after_cancel_or_platform_switch():
         frame.current.return_value = Mock()
         WebViewFrame._page_document_loaded(frame, event)
     schedule.assert_not_called()
+
+
+def test_f6_leaves_the_page_only_when_the_focus_is_there():
+    view = Mock()
+    frame = SimpleNamespace(_pending_page_focus=None, current=Mock(return_value=view),
+                            focus_controls=Mock(), focus_page=Mock())
+    frame._on_page = lambda: WebViewFrame._on_page(frame)
+    with patch('ui.webview_focus.wx.Window.FindFocus', return_value=Mock()):
+        WebViewFrame.toggle_page_controls(frame)
+    frame.focus_page.assert_called_once_with()
+    with patch('ui.webview_focus.wx.Window.FindFocus', return_value=view):
+        WebViewFrame.toggle_page_controls(frame)
+    frame._pending_page_focus = view
+    with patch('ui.webview_focus.wx.Window.FindFocus', return_value=Mock()):
+        WebViewFrame.toggle_page_controls(frame)
+    assert frame.focus_controls.call_count == 2

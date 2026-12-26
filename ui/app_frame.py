@@ -2271,17 +2271,23 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, StartMenuMixin, Playe
         """Say what the page shows instead of an account."""
         if platform != self._active_name:
             return
-        page_key = action_shortcut('toggle_page_controls', self.shortcuts)
+        # Already on the page, the key that enters it would take the person out of it.
+        page_key = None if self._on_page() else action_shortcut('toggle_page_controls', self.shortcuts)
         if (dialog and dialog.get('login')) or urlsplit(client.view.GetCurrentURL()).path.startswith(LOGIN_PATHS):
-            self.status(f'O {platform} ainda está pedindo login. Use {page_key} para continuar na página '
-                        f'ou {self._feed_shortcut()} para recarregar o feed.')
+            self.status(f'O {platform} ainda está pedindo login. '
+                        + (f'Use {page_key} para continuar na página ou ' if page_key
+                           else 'Continue nesta página ou use ')
+                        + f'{self._feed_shortcut()} para recarregar o feed.')
         elif dialog:
             title = dialog.get('title')
             self.status(f'O {platform} está mostrando uma janela' + (f': “{title}”' if title else '')
-                        + f'. Use {page_key} para responder na página.')
+                        + (f'. Use {page_key} para responder na página.' if page_key
+                           else '. Responda nesta página.'))
         else:
-            self.status(f'Não foi possível confirmar o login no {platform}. Use {page_key} para conferir '
-                        f'na página ou {self._feed_shortcut()} para recarregar o feed.')
+            self.status(f'Não foi possível confirmar o login no {platform}. '
+                        + (f'Use {page_key} para conferir na página ou ' if page_key
+                           else 'Confira nesta página ou use ')
+                        + f'{self._feed_shortcut()} para recarregar o feed.')
 
     def _resume_after_login(self, platform):
         """Load again what the app had open (the feed, or a chosen video), now logged in.

@@ -34,6 +34,7 @@ class Login:
         self.frame = Mock(_active_name='TikTok', _closing_app=False, _login_windows=set(),
                           clients={'TikTok': self.client}, views={'TikTok': self.view})
         self.frame.shortcuts = dict(DEFAULT_SHORTCUTS)
+        self.frame._on_page.return_value = False
         for name in ('_follow_login', '_resume_after_login', '_login_unconfirmed', '_login_confirmed',
                      '_await_late_login', '_login_check_over', '_feed_shortcut'):
             method = getattr(MainFrame, name)
@@ -234,6 +235,23 @@ def test_a_page_still_asking_for_the_account_is_told(page, dialog):
     login.close()
     login.run_timers()
     assert login.said() == [CHECKING, STILL_ASKING]
+
+
+@pytest.mark.parametrize('dialog, message', [
+    ({'login': True, 'title': 'Entrar no TikTok'},
+     'O TikTok ainda está pedindo login. Continue nesta página ou use Ctrl+1 para recarregar o feed.'),
+    ({'login': False, 'title': 'Verifique que é você'},
+     'O TikTok está mostrando uma janela: “Verifique que é você”. Responda nesta página.'),
+    (None, 'Não foi possível confirmar o login no TikTok. '
+           'Confira nesta página ou use Ctrl+1 para recarregar o feed.'),
+])
+def test_a_person_already_on_the_page_is_not_told_to_press_the_key_that_leaves_it(dialog, message):
+    login = Login(FEED)
+    login.dialogs = [dialog]
+    login.frame._on_page.return_value = True
+    login.close()
+    login.run_timers()
+    assert login.said() == [CHECKING, message]
 
 
 def test_a_page_that_never_finishes_loading_is_told_too():

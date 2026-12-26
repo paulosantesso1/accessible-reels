@@ -99,9 +99,13 @@ class EmbeddedFocusMixin:
             wx.CallAfter(self._enter_page, view)
         event.Skip()
 
-    def toggle_page_controls(self, event=None):
+    def _on_page(self):
+        """Whether the focus is on the page, or on its way there: F6 then leaves it."""
         view = self.current()
-        if self._pending_page_focus is not None or (view is not None and wx.Window.FindFocus() is view):
+        return self._pending_page_focus is not None or (view is not None and wx.Window.FindFocus() is view)
+
+    def toggle_page_controls(self, event=None):
+        if self._on_page():
             self.focus_controls()
             return
         self.focus_page()
